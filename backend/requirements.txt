@@ -27,3 +27,6 @@ openpyxl==3.1.5
 numpy>=2.0
 opencv-python-headless>=4.10
 statsmodels>=0.14
+
+# 答辩材料自动化：scripts/insert_screenshots.py 用 python-pptx 往答辩 PPT 里插图
+python-pptx>=1.0
