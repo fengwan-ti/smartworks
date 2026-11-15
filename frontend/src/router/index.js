@@ -72,6 +72,108 @@ const routes = [
         meta: { title: '员工技能' }
       },
       {
+        path: 'production/wip',
+        name: 'production-wip',
+        component: () => import('@/views/production/WipBoard.vue'),
+        meta: { title: '在制品看板' }
+      },
+      {
+        path: 'production/reports',
+        name: 'production-reports',
+        component: () => import('@/views/production/ReportList.vue'),
+        meta: { title: '报工记录' }
+      },
+      {
+        path: 'production/mobile-report',
+        name: 'production-mobile',
+        component: () => import('@/views/production/MobileReport.vue'),
+        meta: { title: '移动报工' }
+      },
+      {
+        path: 'production/anomalies',
+        name: 'production-anomalies',
+        component: () => import('@/views/production/AnomalyList.vue'),
+        meta: { title: '异常记录' }
+      },
+      {
+        path: 'production/trace',
+        name: 'production-trace',
+        component: () => import('@/views/production/Traceability.vue'),
+        meta: { title: '批次追溯' }
+      },
+      {
+        path: 'quality/inspections',
+        name: 'quality-inspections',
+        component: () => import('@/views/quality/InspectionList.vue'),
+        meta: { title: '检验单' }
+      },
+      {
+        path: 'quality/defects',
+        name: 'quality-defects',
+        component: () => import('@/views/quality/DefectList.vue'),
+        meta: { title: '缺陷记录' }
+      },
+      {
+        path: 'quality/vision',
+        name: 'quality-vision',
+        component: () => import('@/views/quality/VisionWorkbench.vue'),
+        meta: { title: '视觉检测' }
+      },
+      {
+        path: 'quality/spc',
+        name: 'quality-spc',
+        component: () => import('@/views/quality/SpcBoard.vue'),
+        meta: { title: 'SPC 控制图' }
+      },
+      {
+        path: 'quality/standards',
+        name: 'quality-standards',
+        component: () => import('@/views/quality/StandardList.vue'),
+        meta: { title: '质量标准' }
+      },
+      {
+        path: 'inventory/warehouses',
+        name: 'inventory-warehouses',
+        component: () => import('@/views/inventory/WarehouseList.vue'),
+        meta: { title: '仓库管理' }
+      },
+      {
+        path: 'inventory/locations',
+        name: 'inventory-locations',
+        component: () => import('@/views/inventory/LocationList.vue'),
+        meta: { title: '库位管理' }
+      },
+      {
+        path: 'inventory/inbounds',
+        name: 'inventory-inbounds',
+        component: () => import('@/views/inventory/InboundList.vue'),
+        meta: { title: '入库单' }
+      },
+      {
+        path: 'inventory/outbounds',
+        name: 'inventory-outbounds',
+        component: () => import('@/views/inventory/OutboundList.vue'),
+        meta: { title: '出库单' }
+      },
+      {
+        path: 'inventory/ledger',
+        name: 'inventory-ledger',
+        component: () => import('@/views/inventory/StockLedger.vue'),
+        meta: { title: '库存台账' }
+      },
+      {
+        path: 'inventory/transactions',
+        name: 'inventory-transactions',
+        component: () => import('@/views/inventory/TransactionList.vue'),
+        meta: { title: '出入库流水' }
+      },
+      {
+        path: 'inventory/stock-taking',
+        name: 'inventory-stock-taking',
+        component: () => import('@/views/inventory/StockTakingList.vue'),
+        meta: { title: '库存盘点' }
+      },
+      {
         path: 'masterdata/products',
         name: 'masterdata-products',
         component: () => import('@/views/masterdata/ProductList.vue'),
