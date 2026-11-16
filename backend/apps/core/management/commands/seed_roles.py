@@ -32,6 +32,17 @@ ROLES = [
      '路网、AGV、搬运任务、调度方案，对应任务 1/2/3'),
 ]
 
+# 演示账号的密码（seed_roles 会把这些账号的密码重置成固定值）
+# 为什么必须显式重置：c1 是 C 的 init_demo_c 建的、worker1-3 是别的命令建的，
+# 密码谁都不知道，导致「c1 / demo123 登录失败」。统一成一张表才可复现。
+PASSWORDS = {
+    'planner': 'planner123',
+    'op_zhang': 'op123456', 'op_li': 'op123456', 'op_wang': 'op123456',
+    'worker1': 'op123456', 'worker2': 'op123456', 'worker3': 'op123456',
+    'c1': 'demo123',
+    'wh1': 'demo123', 'mt1': 'demo123', 'sc1': 'demo123',
+}
+
 # 用户 -> 角色（把没挂角色的演示用户挂上，登录后才有东西看）
 USER_ROLES = {
     'op_zhang': 'OPERATOR',
@@ -114,7 +125,15 @@ class Command(BaseCommand):
             if role is None:
                 continue
             user.roles.set([role])
-            self.stdout.write('  %-10s -> %s' % (username, role_code))
+            pwd = PASSWORDS.get(username)
+            if pwd:
+                user.set_password(pwd)
+                user.is_active = True
+                user.save()
+                self.stdout.write('  %-10s -> %-12s 密码重置为 %s'
+                                  % (username, role_code, pwd))
+            else:
+                self.stdout.write('  %-10s -> %s' % (username, role_code))
 
         # 汇报每个角色最终能看到几个目录
         self.stdout.write('')
