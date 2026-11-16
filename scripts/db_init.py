@@ -114,6 +114,7 @@ def main():
     # 会误以为装失败。下面每个命令都是幂等的，重复跑不会插重复数据。
     seed_steps = [
         ('init_demo', [], '主数据 + 演示账号（demo / planner / 3 名操作工）'),
+        ('seed_roles', [], '7 个岗位角色与菜单授权（操作工/质检/仓管/维护/调度）'),
         ('seed_equipments', ['--create-workshop'], '8 台设备台账并绑定工位'),
         ('seed_d_workstations', ['--cleanup-placeholders'], '工位与路网节点对齐（ST-CUT-01 挂 N006）'),
         ('import_road_network', [], '路网 29 节点 / 48 边'),
