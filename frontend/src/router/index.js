@@ -124,6 +124,14 @@ const routes = [
         meta: { title: '调度工作台' }
       },
 
+      // ---- 角色 D：AGV 地图动画（W6）----
+      {
+        path: 'logistics/agv-map',
+        name: 'logistics-agv-map',
+        component: () => import('@/views/logistics/AgvMap.vue'),
+        meta: { title: 'AGV 地图' }
+      },
+
       // ---- 角色 D：设备台账 / AGV 台账 / 搬运任务（W3~W5 补齐）----
       {
         path: 'equipment/list',

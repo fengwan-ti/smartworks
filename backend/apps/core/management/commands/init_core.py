@@ -76,6 +76,9 @@ MENUS = [
      'Guide', 42, 'logistics', 'logistics:task'),
     ('logistics_dispatch', '调度工作台', 'menu', '/logistics/dispatch',
      'Operation', 43, 'logistics', 'logistics:dispatch'),
+    # W6 的 AGV 地图动画（D）：调度方案下发后在这页回放走位
+    ('logistics_agv_map', 'AGV 地图', 'menu', '/logistics/agv-map',
+     'MapLocation', 45, 'logistics', 'logistics:agv-map'),
     # 任务 3 路径规划（A 负责的算法 + 页面，挂进 D 的物流管理目录）
     ('logistics_path', '路径规划', 'menu', '/logistics/path',
      'Position', 44, 'logistics', 'logistics:path'),

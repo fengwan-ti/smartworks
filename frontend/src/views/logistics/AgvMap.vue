@@ -1,0 +1,670 @@
+<template>
+  <div class="sw-page">
+    <div class="sw-card">
+      <div class="am-head">
+        <div>
+          <div class="am-title">AGV 地图动画</div>
+          <div class="am-sub">
+            W6 · 在车间路网上回放每台车的实时走位　｜　路网 {{ nodes.length }} 节点 / {{ edges.length }} 边，距离单位毫米
+          </div>
+        </div>
+        <div class="am-kpi" v-if="routes.length">
+          <span class="hi">有任务 <b>{{ activeAgvCount }}</b> 台</span>
+          <span class="hi">总里程 <b>{{ (totalMm / 1000).toFixed(1) }}</b> m</span>
+          <span class="hi">预计跑完 <b>{{ fmtDuration(etaSeconds) }}</b></span>
+        </div>
+      </div>
+
+      <div class="am-toolbar">
+        <el-button type="primary" :disabled="!routes.length" @click="togglePlay">
+          {{ playing ? '暂停' : '播放' }}
+        </el-button>
+        <el-button :disabled="!routes.length" @click="resetAnim">重置</el-button>
+        <span class="am-label">倍速</span>
+        <el-radio-group v-model="rate" size="small">
+          <el-radio-button :value="1">1×</el-radio-button>
+          <el-radio-button :value="2">2×</el-radio-button>
+          <el-radio-button :value="5">5×</el-radio-button>
+          <el-radio-button :value="10">10×</el-radio-button>
+        </el-radio-group>
+        <span class="am-label">进度</span>
+        <el-slider
+          v-model="progressPct"
+          :min="0"
+          :max="100"
+          :step="0.5"
+          :disabled="!routes.length"
+          class="am-slider"
+          @input="onScrub"
+        />
+        <span class="am-clock">{{ fmtDuration(elapsed) }}</span>
+        <span class="am-spacer"></span>
+        <span class="am-label">显示</span>
+        <el-checkbox v-model="showTrail" size="small">轨迹</el-checkbox>
+        <el-checkbox v-model="showNodes" size="small">路网节点</el-checkbox>
+      </div>
+
+      <div class="am-hint">
+        <span class="dot-mark"></span>
+        {{ hintText }}
+      </div>
+
+      <div class="am-canvas" v-loading="loading">
+        <svg :viewBox="viewBox" class="am-svg" preserveAspectRatio="xMidYMid meet">
+          <!-- 底图：通道 -->
+          <line
+            v-for="(e, i) in edgeLines"
+            :key="'e' + i"
+            :x1="e.x1"
+            :y1="e.y1"
+            :x2="e.x2"
+            :y2="e.y2"
+            stroke="#E1E7ED"
+            :stroke-width="2"
+            :stroke-dasharray="e.bidi ? '' : '7 6'"
+          />
+
+          <!-- 每台车走过的轨迹（按段上色：空驶虚线 / 载货实线） -->
+          <template v-if="showTrail">
+            <polyline
+              v-for="(leg, i) in trailLegs"
+              :key="'t' + i"
+              :points="leg.points"
+              fill="none"
+              :stroke="leg.type === 'empty' ? '#B0BEC5' : leg.color"
+              :stroke-width="leg.type === 'empty' ? 3 : 5"
+              :stroke-dasharray="leg.type === 'empty' ? '10 8' : ''"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+              opacity="0.55"
+            />
+          </template>
+
+          <!-- 路网节点 -->
+          <g v-if="showNodes">
+            <circle
+              v-for="n in nodes"
+              :key="'n' + n.code"
+              :cx="px(n.code).x"
+              :cy="px(n.code).y"
+              :r="n.node_type === 'dock' ? 5 : n.node_type === 'charger' ? 4.5 : 3"
+              :fill="n.node_type === 'dock' ? '#0F9DA8' : n.node_type === 'charger' ? '#27AE60' : '#B7C2CE'"
+            />
+          </g>
+
+          <!-- 任务起终点（有任务的才画，避免图上太乱） -->
+          <g v-for="p in taskPins" :key="'p' + p.code">
+            <circle :cx="px(p.code).x" :cy="px(p.code).y" :r="11" fill="none"
+                    :stroke="p.type === 'from' ? '#E17B2A' : '#162E58'" stroke-width="2" opacity="0.6" />
+          </g>
+
+          <!-- AGV 当前位置 -->
+          <g v-for="f in frames" :key="'a' + f.code" class="am-agv">
+            <circle :cx="f.x" :cy="f.y" :r="16" :fill="f.color" opacity="0.16" />
+            <rect :x="f.x - 9" :y="f.y - 7" width="18" height="14" rx="4"
+                  :fill="f.color" stroke="#fff" stroke-width="2" />
+            <text :x="f.x" :y="f.y + 3.5" text-anchor="middle" class="am-agv-id" fill="#fff">
+              {{ f.seq }}
+            </text>
+            <text :x="f.x" :y="f.y + (f.seq % 2 === 0 ? 24 : -13)"
+                  text-anchor="middle" class="am-agv-label" :fill="f.color">
+              {{ f.code }}
+            </text>
+          </g>
+        </svg>
+
+        <div class="am-legend">
+          <span><i class="dot dock"></i>装卸点</span>
+          <span><i class="dot charger"></i>充电位</span>
+          <span><i class="line-solid"></i>双向</span>
+          <span><i class="line-dash"></i>单向</span>
+          <span><i class="line-empty"></i>空驶段</span>
+          <span><i class="line-loaded"></i>载货段</span>
+        </div>
+      </div>
+
+      <!-- 每台车的执行序列 -->
+      <div class="am-table" v-if="rows.length">
+        <div class="am-table-head">
+          <span class="c1">车辆</span>
+          <span class="c2">状态</span>
+          <span class="c3">电量</span>
+          <span class="c4">任务序列（空驶 → 载货）</span>
+          <span class="c5">进度</span>
+        </div>
+        <div v-for="r in rows" :key="r.code" class="am-row">
+          <span class="c1">
+            <i class="swatch" :style="{ background: r.color }"></i>{{ r.code }}
+          </span>
+          <span class="c2">
+            <el-tag size="small" :type="r.statusType" effect="plain">{{ r.statusLabel }}</el-tag>
+          </span>
+          <span class="c3">{{ r.battery }}%</span>
+          <span class="c4">
+            <template v-if="r.tasks.length">
+              <span v-for="(t, i) in r.tasks" :key="t.code" class="am-chip">
+                {{ i > 0 ? '→' : '' }}{{ t.from_node_code }}→{{ t.to_node_code }}
+              </span>
+            </template>
+            <span v-else class="am-idle">无在执行任务（停在 {{ r.node || '未知节点' }}）</span>
+          </span>
+          <span class="c5">
+            <span class="am-bar"><i :style="{ width: r.pct + '%', background: r.color }"></i></span>
+            <em>{{ r.pct.toFixed(0) }}%</em>
+          </span>
+        </div>
+      </div>
+
+      <div class="am-foot">
+        <div>
+          动画按<b>计划里程 ÷ 车速</b>推进（车速取 AGV 台账的 mm/s），不含装卸停留时间；
+          空驶段与载货段分别用灰色虚线与彩色实线表示。若某台车的起点与任务起点之间不可达，
+          该车按"停在原地"处理，不猜测路径。
+        </div>
+        <div class="am-note">
+          「已派车」= 任务已派给这台车、但车还没点「开始」，台账里仍是空闲状态；点开始后才变运行中。
+          数据来源：`/logistics/road-nodes`、`/logistics/road-edges`、`/logistics/agvs`、
+          `/logistics/transport-tasks`（状态 assigned / running）。前端只做可视化，最短路由前端按路网现算，口径与后端 Dijkstra 一致。
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+/**
+ * W6 · AGV 地图动画。
+ *
+ * 为什么放在前端算路径：
+ *   要动画就得知道"车从 A 到 B 具体经过哪些节点"，后端只存了起终点与计划里程。
+ *   路网只有 29 个节点，前端跑一遍 Dijkstra 是毫秒级；
+ *   为这个再加一个"返回路径几何"的接口，等于给后端加一份和路径规划重复的职责。
+ *   所以这里前端按 road-edges 建图现算，口径与后端 shortest-path 一致（同权重 Dijkstra）。
+ *
+ * 三条约束（写在代码里，防止以后被"优化"掉）：
+ *   1. 不造车：只画台账里 is_active 的车，没有任务的车停在 current_node，不虚构轨迹
+ *   2. 不猜路：起点与任务起点不可达时不画直线，直接原地不动
+ *   3. 不美化数字：进度按里程百分比算，ETA 按剩余里程 ÷ 车速算，都不做平滑
+ */
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import {
+  fetchAgvs,
+  fetchRoadEdges,
+  fetchRoadNodes,
+  fetchTransportTasks
+} from '@/api/logistics'
+
+const nodes = ref([])
+const edges = ref([])
+const agvs = ref([])
+const tasks = ref([])
+const loading = ref(false)
+
+const showTrail = ref(true)
+const showNodes = ref(true)
+
+// 动画状态
+const playing = ref(false)
+const rate = ref(2)
+const elapsed = ref(0)        // 动画内经过的秒数（已乘倍速前的时间）
+let rafId = 0
+let lastTs = 0
+
+const COLORS = ['#E17B2A', '#0F9DA8', '#7B1FA2', '#C0392B', '#2E7D32', '#546E7A']
+
+// ---------------- 坐标换算（与路径规划页同一套） ----------------
+const PAD = 60
+const SPAN_W = 1120
+const SPAN_H = 520
+
+const bounds = computed(() => {
+  if (!nodes.value.length) return { x0: 0, x1: 1, y0: 0, y1: 1 }
+  const xs = nodes.value.map((n) => n.x)
+  const ys = nodes.value.map((n) => n.y)
+  return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) }
+})
+
+const scaleInfo = computed(() => {
+  const b = bounds.value
+  const w = b.x1 - b.x0 || 1
+  const h = b.y1 - b.y0 || 1
+  const s = Math.min((SPAN_W - PAD * 2) / w, (SPAN_H - PAD * 2) / h)
+  return { s, b }
+})
+
+const viewBox = computed(() => {
+  const { s, b } = scaleInfo.value
+  return `0 0 ${(b.x1 - b.x0) * s + PAD * 2} ${(b.y1 - b.y0) * s + PAD * 2}`
+})
+
+const nodeMap = computed(() => {
+  const m = {}
+  nodes.value.forEach((n) => { m[n.code] = n })
+  return m
+})
+
+function px(code) {
+  const n = nodeMap.value[code]
+  if (!n) return { x: 0, y: 0 }
+  const { s, b } = scaleInfo.value
+  // 路网 y 向北为正，SVG y 向下为正 → 翻转
+  return { x: PAD + (n.x - b.x0) * s, y: PAD + (b.y1 - n.y) * s }
+}
+
+const edgeLines = computed(() =>
+  edges.value
+    .filter((e) => nodeMap.value[e.from_code] && nodeMap.value[e.to_code])
+    .map((e) => ({
+      x1: px(e.from_code).x,
+      y1: px(e.from_code).y,
+      x2: px(e.to_code).x,
+      y2: px(e.to_code).y,
+      bidi: !!e.is_bidirectional
+    }))
+)
+
+// ---------------- 建图与最短路（Dijkstra，同后端口径） ----------------
+const adj = computed(() => {
+  const g = {}
+  const push = (a, b, d) => {
+    if (!g[a]) g[a] = []
+    g[a].push({ to: b, d })
+  }
+  edges.value.forEach((e) => {
+    if (!e.is_active && e.is_active !== undefined) return
+    // distance 从 DRF 出来是字符串（DecimalField），必须转数字，
+    // 否则 "12345.0" + "6789.0" 会变成字符串拼接，一路 NaN 到进度条
+    const d = Number(e.distance)
+    if (!Number.isFinite(d) || d <= 0) return
+    push(e.from_code, e.to_code, d)
+    if (e.is_bidirectional) push(e.to_code, e.from_code, d)
+  })
+  return g
+})
+
+/** 返回 { codes: [...], mm } 或 null（不可达） */
+function shortest(fromCode, toCode) {
+  if (!fromCode || !toCode) return null
+  if (fromCode === toCode) return { codes: [fromCode], mm: 0 }
+  const g = adj.value
+  const dist = { [fromCode]: 0 }
+  const prev = {}
+  const done = {}
+  const heap = [{ code: fromCode, d: 0 }]
+
+  while (heap.length) {
+    // 29 个节点，线性取最小比堆更快也更省事
+    let bi = 0
+    for (let i = 1; i < heap.length; i += 1) if (heap[i].d < heap[bi].d) bi = i
+    const cur = heap.splice(bi, 1)[0]
+    if (done[cur.code]) continue
+    done[cur.code] = true
+    if (cur.code === toCode) break
+    for (const nb of g[cur.code] || []) {
+      const nd = cur.d + nb.d
+      if (dist[nb.to] === undefined || nd < dist[nb.to]) {
+        dist[nb.to] = nd
+        prev[nb.to] = cur.code
+        heap.push({ code: nb.to, d: nd })
+      }
+    }
+  }
+
+  if (dist[toCode] === undefined) return null
+  const codes = [toCode]
+  while (codes[0] !== fromCode) {
+    const p = prev[codes[0]]
+    if (!p) return null
+    codes.unshift(p)
+  }
+  return { codes, mm: dist[toCode] }
+}
+
+// ---------------- 每台车的路线 ----------------
+const runningStatuses = ['assigned', 'running']
+
+const routes = computed(() => {
+  const list = []
+  const activeAgvs = agvs.value.filter((a) => a.is_active !== false)
+
+  activeAgvs.forEach((agv, idx) => {
+    const myTasks = tasks.value
+      .filter((t) => t.agv_code === agv.code && runningStatuses.includes(t.status))
+      .sort((a, b) => (a.priority - b.priority)
+        || String(a.plan_start || '').localeCompare(String(b.plan_start || '')))
+
+    const legs = []
+    let cur = agv.current_node_code
+    let totalMm = 0
+    let ok = true
+
+    for (const t of myTasks) {
+      if (!cur || !t.from_node_code || !t.to_node_code) { ok = false; break }
+
+      // 空驶：当前位置 → 任务起点
+      if (cur !== t.from_node_code) {
+        const seg = shortest(cur, t.from_node_code)
+        if (!seg) { ok = false; break }
+        legs.push({ type: 'empty', codes: seg.codes, mm: seg.mm, task: t.code })
+        totalMm += seg.mm
+      }
+      // 载货：任务起点 → 任务终点
+      const seg2 = shortest(t.from_node_code, t.to_node_code)
+      if (!seg2) { ok = false; break }
+      legs.push({ type: 'loaded', codes: seg2.codes, mm: seg2.mm, task: t.code })
+      totalMm += seg2.mm
+      cur = t.to_node_code
+    }
+
+    list.push({
+      code: agv.code,
+      seq: idx + 1,
+      color: COLORS[idx % COLORS.length],
+      status: agv.status,
+      status_label: agv.status_label,
+      battery: Number(agv.battery),
+      speed: Number(agv.speed) || 1000,
+      node: agv.current_node_code,
+      tasks: myTasks,
+      legs: ok ? legs : [],
+      totalMm: ok ? totalMm : 0,
+      reachable: ok,
+      startPoint: cur && !myTasks.length ? px(agv.current_node_code) : null,
+      startCode: agv.current_node_code
+    })
+  })
+
+  return list
+})
+
+const activeRoutes = computed(() => routes.value.filter((r) => r.legs.length))
+
+const activeAgvCount = computed(() => activeRoutes.value.length)
+
+const totalMm = computed(() =>
+  activeRoutes.value.reduce((s, r) => s + r.totalMm, 0))
+
+/** 全部跑完所需秒数：取最慢那台（各车并行） */
+const etaSeconds = computed(() => {
+  let m = 0
+  activeRoutes.value.forEach((r) => {
+    const s = r.totalMm / r.speed
+    if (s > m) m = s
+  })
+  return Math.round(m)
+})
+
+// ---------------- 位置插值 ----------------
+function pointAt(legs, mm) {
+  // 沿 legs 走 mm 毫米，返回 SVG 坐标
+  let rest = mm
+  for (const leg of legs) {
+    if (rest <= leg.mm || leg === legs[legs.length - 1]) {
+      const ratio = leg.mm > 0 ? Math.min(rest / leg.mm, 1) : 1
+      return pointOnLeg(leg, ratio)
+    }
+    rest -= leg.mm
+  }
+  return legs.length ? pointOnLeg(legs[legs.length - 1], 1) : { x: 0, y: 0 }
+}
+
+function pointOnLeg(leg, ratio) {
+  const codes = leg.codes
+  if (!codes || codes.length === 0) return { x: 0, y: 0 }
+  if (codes.length === 1) return px(codes[0])
+  // 按节点等分近似（同一段路上各边长度差异不大，且只影响视觉平滑度）
+  const segCount = codes.length - 1
+  const f = ratio * segCount
+  const i = Math.min(Math.floor(f), segCount - 1)
+  const local = f - i
+  const a = px(codes[i])
+  const b = px(codes[i + 1])
+  return { x: a.x + (b.x - a.x) * local, y: a.y + (b.y - a.y) * local }
+}
+
+const frames = computed(() =>
+  routes.value.map((r) => {
+    if (!r.legs.length) {
+      const p = r.startCode ? px(r.startCode) : { x: 0, y: 0 }
+      return { code: r.code, seq: r.seq, color: r.color, x: p.x, y: p.y }
+    }
+    const travelled = Math.min(elapsed.value * r.speed, r.totalMm)
+    const p = pointAt(r.legs, travelled)
+    return { code: r.code, seq: r.seq, color: r.color, x: p.x, y: p.y }
+  })
+)
+
+/** 已走过的轨迹段（按已走里程裁掉未走部分） */
+const trailLegs = computed(() => {
+  const out = []
+  routes.value.forEach((r) => {
+    if (!r.legs.length) return
+    let rest = Math.min(elapsed.value * r.speed, r.totalMm)
+    for (const leg of r.legs) {
+      if (rest <= 0) break
+      const used = Math.min(rest, leg.mm)
+      const ratio = leg.mm > 0 ? used / leg.mm : 1
+      const codes = leg.codes
+      const segCount = codes.length - 1
+      const f = ratio * segCount
+      const full = Math.floor(f)
+      const pts = []
+      for (let i = 0; i <= full && i < codes.length; i += 1) {
+        const p = px(codes[i])
+        pts.push(`${p.x},${p.y}`)
+      }
+      if (full < segCount) {
+        const local = f - full
+        const a = px(codes[full])
+        const b = px(codes[full + 1])
+        pts.push(`${a.x + (b.x - a.x) * local},${a.y + (b.y - a.y) * local}`)
+      }
+      if (pts.length >= 2) {
+        out.push({ points: pts.join(' '), type: leg.type, color: r.color })
+      }
+      rest -= leg.mm
+    }
+  })
+  return out
+})
+
+/** 任务起终点标记（去重） */
+const taskPins = computed(() => {
+  const seen = new Set()
+  const out = []
+  activeRoutes.value.forEach((r) => {
+    r.tasks.forEach((t) => {
+      const k1 = 'from' + t.from_node_code
+      if (!seen.has(k1)) { seen.add(k1); out.push({ code: t.from_node_code, type: 'from' }) }
+      const k2 = 'to' + t.to_node_code
+      if (!seen.has(k2)) { seen.add(k2); out.push({ code: t.to_node_code, type: 'to' }) }
+    })
+  })
+  return out
+})
+
+// ---------------- 播放控制 ----------------
+const maxSeconds = computed(() => {
+  let m = 0
+  activeRoutes.value.forEach((r) => {
+    const s = r.totalMm / r.speed
+    if (s > m) m = s
+  })
+  return m || 1
+})
+
+const progressPct = computed({
+  get: () => Math.min(100, (elapsed.value / maxSeconds.value) * 100),
+  set: () => {}
+})
+
+function onScrub(v) {
+  playing.value = false
+  elapsed.value = (v / 100) * maxSeconds.value
+}
+
+function togglePlay() {
+  if (elapsed.value >= maxSeconds.value) elapsed.value = 0
+  playing.value = !playing.value
+  if (playing.value) {
+    lastTs = 0
+    rafId = requestAnimationFrame(tick)
+  }
+}
+
+function tick(ts) {
+  if (!playing.value) return
+  if (!lastTs) lastTs = ts
+  const dt = (ts - lastTs) / 1000
+  lastTs = ts
+  elapsed.value = Math.min(elapsed.value + dt * rate.value, maxSeconds.value)
+  if (elapsed.value >= maxSeconds.value) {
+    playing.value = false
+    return
+  }
+  rafId = requestAnimationFrame(tick)
+}
+
+function resetAnim() {
+  playing.value = false
+  elapsed.value = 0
+  cancelAnimationFrame(rafId)
+}
+
+// ---------------- 表格 ----------------
+const statusTypeOf = (s) => ({
+  idle: 'info', running: 'success', charging: 'warning', fault: 'danger'
+}[s] || 'info')
+
+const rows = computed(() =>
+  routes.value.map((r) => ({
+    code: r.code,
+    color: r.color,
+    // 台账里 status 只在"开始执行"时才改成 running，已派车但没开工的车仍是 idle。
+    // 直接显示"空闲"会和右边的任务序列自相矛盾，所以这种情况单独标成"已派车"
+    statusLabel: (r.status === 'idle' && r.tasks.length) ? '已派车' : (r.status_label || r.status),
+    statusType: (r.status === 'idle' && r.tasks.length) ? 'primary' : statusTypeOf(r.status),
+    battery: r.battery.toFixed(0),
+    node: r.node,
+    tasks: r.tasks,
+    pct: r.totalMm > 0 ? Math.min(100, (elapsed.value * r.speed / r.totalMm) * 100) : 0
+  }))
+)
+
+const hintText = computed(() => {
+  if (loading.value) return '正在加载路网与车辆'
+  if (!nodes.value.length) return '路网为空：先跑 seed_road_network（或联系 D 检查 lg_road_node / lg_road_edge）'
+  if (!activeAgvCount.value) return '当前没有已派车任务。去「调度工作台」生成方案并下发，或先跑 demo_w5_schedule --reset --tasks 6'
+  if (!playing.value && elapsed.value === 0) return '点「播放」开始回放；灰色虚线是空驶，彩色实线是载货'
+  if (elapsed.value >= maxSeconds.value) return '全部车辆已到达终点，点「重置」可再放一遍'
+  return '按计划里程 ÷ 车速推进，不含装卸停留时间'
+})
+
+function fmtDuration(sec) {
+  const s = Math.max(0, Math.round(sec))
+  const m = Math.floor(s / 60)
+  return m > 0 ? `${m} 分 ${String(s % 60).padStart(2, '0')} 秒` : `${s} 秒`
+}
+
+// ---------------- 数据 ----------------
+async function load() {
+  loading.value = true
+  try {
+    const [nodePage, edgePage, agvPage, taskPage] = await Promise.all([
+      fetchRoadNodes({ page: 1, page_size: 200 }),
+      fetchRoadEdges({ page: 1, page_size: 500 }),
+      fetchAgvs({ page: 1, page_size: 100 }),
+      // 后端 status 是精确匹配（不支持逗号多值），所以取回来在前端筛
+      fetchTransportTasks({ page: 1, page_size: 300 })
+    ])
+    nodes.value = nodePage.results || []
+    edges.value = edgePage.results || []
+    agvs.value = agvPage.results || []
+    tasks.value = (taskPage.results || []).filter((t) => runningStatuses.includes(t.status))
+  } catch (e) {
+    console.error('[AgvMap] 加载失败', e)
+    ElMessage.error('路网或车辆数据加载失败，请检查后端服务')
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(load)
+
+onBeforeUnmount(() => {
+  playing.value = false
+  cancelAnimationFrame(rafId)
+})
+</script>
+
+<style scoped>
+.am-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #eef1f5;
+}
+.am-title { font-size: 18px; font-weight: 700; color: #162e58; }
+.am-sub { margin-top: 4px; font-size: 12px; color: #6b7280; }
+.am-kpi { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: #6b7280; }
+.am-kpi b { color: #162e58; font-size: 14px; }
+
+.am-toolbar {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 14px 0 8px;
+}
+.am-label { font-size: 13px; color: #6b7280; }
+.am-slider { width: 180px; margin: 0 6px; }
+.am-clock { font-family: Consolas, Monaco, monospace; font-size: 13px; color: #162e58; min-width: 74px; }
+.am-spacer { flex: 1 1 auto; }
+
+.am-hint {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 12.5px; color: #0b7b84;
+  background: #f0f8f9; border: 1px solid #d8ecee;
+  border-radius: 6px; padding: 7px 12px; margin-bottom: 10px;
+}
+.dot-mark { width: 7px; height: 7px; border-radius: 50%; background: #0f9da8; flex: 0 0 auto; }
+
+.am-canvas {
+  position: relative; border: 1px solid #eef1f5; border-radius: 10px;
+  background: #fbfcfd; padding: 6px;
+}
+.am-svg { width: 100%; height: 520px; display: block; }
+.am-agv-id { font-size: 10px; font-weight: 700; }
+.am-agv-label { font-size: 11px; font-weight: 700; }
+
+.am-legend {
+  display: flex; gap: 18px; flex-wrap: wrap;
+  padding: 8px 12px 4px; font-size: 12px; color: #6b7280;
+}
+.am-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.dot.dock { background: #0f9da8; }
+.dot.charger { background: #27ae60; }
+.line-solid, .line-dash { width: 22px; height: 0; border-top: 2px solid #c9d2dc; display: inline-block; }
+.line-dash { border-top-style: dashed; }
+.line-empty { width: 22px; height: 0; border-top: 3px dashed #b0bec5; display: inline-block; }
+.line-loaded { width: 22px; height: 0; border-top: 4px solid #e17b2a; display: inline-block; }
+
+.am-table { margin-top: 14px; border: 1px solid #eef1f5; border-radius: 8px; overflow: hidden; }
+.am-table-head, .am-row {
+  display: grid;
+  grid-template-columns: 110px 92px 70px 1fr 150px;
+  align-items: center; gap: 8px; padding: 9px 12px; font-size: 12.5px;
+}
+.am-table-head { background: #f5f7fa; color: #6b7280; font-weight: 600; }
+.am-row { border-top: 1px solid #f2f5f8; color: #364152; }
+.swatch { width: 9px; height: 9px; border-radius: 2px; display: inline-block; margin-right: 6px; }
+.am-chip { font-family: Consolas, Monaco, monospace; color: #162e58; margin-right: 4px; }
+.am-idle { color: #9aa7b4; }
+.am-bar { display: inline-block; width: 92px; height: 7px; background: #eef1f5; border-radius: 4px; overflow: hidden; vertical-align: middle; }
+.am-bar i { display: block; height: 100%; }
+.am-row em { font-style: normal; margin-left: 8px; color: #6b7280; }
+
+.am-foot { padding-top: 12px; font-size: 12px; color: #6b7280; line-height: 1.75; }
+.am-note { margin-top: 6px; color: #8a97a6; }
+</style>

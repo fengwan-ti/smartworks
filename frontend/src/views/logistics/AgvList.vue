@@ -36,6 +36,7 @@
           <el-option label="维护中" value="maintenance" />
         </el-select>
         <el-button :loading="loading" style="margin-left: auto" @click="refreshAll">刷新</el-button>
+        <el-button @click="$router.push('/logistics/agv-map')">看地图</el-button>
         <el-button @click="openEdit()">新增车辆</el-button>
       </div>
 

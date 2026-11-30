@@ -109,6 +109,8 @@
           算并下发
         </el-button>
         <el-button :loading="loadingHistory" @click="loadHistory">刷新历史</el-button>
+        <!-- W6：方案下发后到地图页回放走位。放这里是因为"派完车想看车怎么跑"是同一个动作 -->
+        <el-button @click="$router.push('/logistics/agv-map')">AGV 地图</el-button>
       </div>
       <div class="sw-sub" style="margin-bottom: 12px">
         三个条件都可留空：「算一套方案」只算并留档（draft），不改任务状态；「算并下发」才真正派车。
