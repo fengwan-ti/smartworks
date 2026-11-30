@@ -36,6 +36,8 @@ class ForecastModel(models.TextChoices):
 
 class SalesOrder(models.Model):
     """销售订单（第一代只到发货，不做报价/合同/回款）。"""
+    # 规范例外（A 于 2026-11-30 声明）：订单用 code 标识、用 status 表达生命周期，不设 name/is_active
+    schema_exempt = ('name', 'is_active')
     code = models.CharField(max_length=32, unique=True, verbose_name='订单号')
     customer = models.ForeignKey(
         'masterdata.Customer', null=True, blank=True, on_delete=models.SET_NULL,
@@ -68,6 +70,8 @@ class SalesOrder(models.Model):
 
 class OrderItem(models.Model):
     """订单明细：一个产品一行。"""
+    # 规范例外（A 于 2026-11-30 声明）：订单明细行，挂在订单上，无独立业务编码与名称
+    schema_exempt = ('code', 'name', 'is_active', 'created_at')
     order = models.ForeignKey(
         SalesOrder, on_delete=models.CASCADE, related_name='items', verbose_name='订单',
     )
@@ -98,6 +102,8 @@ class OrderItem(models.Model):
 
 class DemandForecast(models.Model):
     """任务 7 的预测结果（W5 由算法写入；本表先建好）。"""
+    # 规范例外（A 于 2026-11-30 声明）：预测结果是「产品 x 周期」的计算产物，不是独立单据
+    schema_exempt = ('code', 'name', 'is_active', 'created_at')
     product = models.ForeignKey(
         'masterdata.Product', on_delete=models.CASCADE,
         related_name='forecasts', verbose_name='产品',
@@ -134,6 +140,8 @@ class DemandForecast(models.Model):
 
 class Mps(models.Model):
     """主生产计划（周/月粒度，由订单或预测生成）。"""
+    # 规范例外（A 于 2026-11-30 声明）：主生产计划用 code+period 标识，用 status 表达状态
+    schema_exempt = ('name', 'is_active')
     code = models.CharField(max_length=32, unique=True, verbose_name='MPS 编码')
     period = models.DateField(verbose_name='计划期起始日')
     status = models.CharField(
@@ -156,6 +164,8 @@ class Mps(models.Model):
 
 class MpsDetail(models.Model):
     """MPS 明细：产品 + 数量 + 来源。"""
+    # 规范例外（A 于 2026-11-30 声明）：MPS 明细行，挂在 MPS 上
+    schema_exempt = ('code', 'name', 'is_active', 'created_at')
     mps = models.ForeignKey(Mps, on_delete=models.CASCADE, related_name='items',
                             verbose_name='MPS')
     product = models.ForeignKey(
@@ -185,6 +195,8 @@ class MpsDetail(models.Model):
 
 class MaterialRequirement(models.Model):
     """齐套检查结果：MPS 展开到物料后的需求/可用/缺口。"""
+    # 规范例外（A 于 2026-11-30 声明）：物料需求是齐套计算的展开结果，不是独立单据
+    schema_exempt = ('code', 'name', 'is_active', 'created_at')
     mps = models.ForeignKey(Mps, on_delete=models.CASCADE, related_name='requirements',
                             verbose_name='MPS')
     material = models.ForeignKey(

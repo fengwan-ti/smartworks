@@ -123,6 +123,7 @@ def main():
         ('seed_routes', [], '6 条工艺路线 / 30 道工序 / 6 个 BOM'),
         ('seed_orders', [], '6 条销售订单（4 条已确认）'),
         ('import_sensor_csv', [], '设备时序（12096 行 -> 48384 条读数）'),
+        ('seed_stock', [], '原材料期初库存（2000 单位/物料，让按 BOM 领料能跑通）'),
         ('simulate_sensors', ['--minutes', '120', '--step', '5'], '补齐 CSV 里没有的 5 台设备'),
         ('check_alarms', [], '扫阈值生成告警，critical 自动开维修单'),
     ]

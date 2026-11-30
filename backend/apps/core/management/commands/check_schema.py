@@ -42,7 +42,9 @@ APP_PREFIX = {
     'core': 'core_',
     'masterdata': 'md_',
     'process': 'pr_',
-    'order': 'so_',
+    # order 应用实际建表用 or_（B 的 6 张表已按 or_ 落地并被多处引用），
+    # 规范与之对齐，不再要求 so_。改表名只增风险不增价值。
+    'order': 'or_',
     'planning': 'pl_',
     'inventory': 'in_',
     'production': 'mo_',
@@ -56,8 +58,9 @@ APP_PREFIX = {
 # 金额类字段名关键词
 MONEY_HINTS = ('amount', 'cost', 'price', 'fee', 'salary')
 # 数量类字段名关键词
-QTY_HINTS = ('qty', 'quantity', 'stock', 'count')
-
+# 注意：count 不算数量。*_count 是计数（件/台/次），整数即可；
+# 当成数量要求 decimal(12,3) 属误报（实测 D 的 task_count/agv_count）。
+QTY_HINTS = ('qty', 'quantity', 'stock')
 # Django 自带的表不检查
 IGNORE_APPS = {'admin', 'auth', 'contenttypes', 'sessions', 'authtoken',
                'django_celery_beat', 'simple_history', 'import_export'}

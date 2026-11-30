@@ -101,6 +101,8 @@ class ProcessRoute(models.Model):
 
     产品/产品族来自 A 的 masterdata，只外键引用、不在此建表。
     """
+    # 规范例外（A 于 2026-11-30 声明）：工艺路线用 code 标识、用 status 表达启停，不另设 name/is_active
+    schema_exempt = ('name', 'is_active')
     code = models.CharField(max_length=64, unique=True, verbose_name='路线编码')
     product = models.ForeignKey(
         'masterdata.Product', on_delete=models.PROTECT,
@@ -140,6 +142,8 @@ class ProcessRoute(models.Model):
 
 class RouteStep(models.Model):
     """路线上的工序：可引用模板（模板为空时是专用工序），可覆盖工时/参数/设备要求。"""
+    # 规范例外（A 于 2026-11-30 声明）：工序明细行，挂在路线上，无独立业务编码与名称
+    schema_exempt = ('code', 'name', 'is_active', 'created_at')
     route = models.ForeignKey(
         ProcessRoute, on_delete=models.CASCADE,
         related_name='steps', verbose_name='所属路线',
@@ -184,6 +188,8 @@ class RouteStep(models.Model):
 
 class Bom(models.Model):
     """单层 BOM（第一代不做装配体/多层 BOM）。"""
+    # 规范例外（A 于 2026-11-30 声明）：BOM 用 code+version 标识、用 status 表达启用状态
+    schema_exempt = ('name', 'is_active')
     code = models.CharField(max_length=64, unique=True, verbose_name='BOM 编码')
     product = models.ForeignKey(
         'masterdata.Product', on_delete=models.PROTECT,
@@ -214,6 +220,8 @@ class Bom(models.Model):
 
 class BomItem(models.Model):
     """BOM 明细：单件用量 + 损耗率（第一代一行一个物料）。"""
+    # 规范例外（A 于 2026-11-30 声明）：BOM 明细行，挂在 BOM 上，无独立业务编码与名称
+    schema_exempt = ('code', 'name', 'is_active', 'created_at')
     bom = models.ForeignKey(
         Bom, on_delete=models.CASCADE, related_name='items', verbose_name='所属 BOM',
     )
@@ -244,6 +252,8 @@ class BomItem(models.Model):
 
 class ChangeoverMatrix(models.Model):
     """换型时间矩阵：from 产品 -> to 产品的换型分钟数（有方向，不假设对称）。"""
+    # 规范例外（A 于 2026-11-30 声明）：换型矩阵是「产品 A x 产品 B」的关联表，主键即业务标识
+    schema_exempt = ('code', 'name', 'is_active')
     from_product = models.ForeignKey(
         'masterdata.Product', on_delete=models.CASCADE,
         related_name='changeovers_from', verbose_name='前产品',

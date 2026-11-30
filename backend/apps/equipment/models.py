@@ -147,6 +147,8 @@ class SensorReading(models.Model):
     unit 不出现在模型里：单位由 channel 决定（写在常量标签里），
         存一份在每行上是冗余，早晚会和常量不一致。
     """
+    # 规范例外（A 于 2026-11-30 声明）：传感器读数是时序数据（4.9 万条），每行是一个采样点，没有业务编码
+    schema_exempt = ('code', 'name', 'is_active')
     equipment = models.ForeignKey(
         Equipment, on_delete=models.CASCADE,
         related_name='sensor_readings', verbose_name='设备',
@@ -204,6 +206,8 @@ class Alarm(models.Model):
         W7 会加模型识别（source=model），到时要能回答「哪条规则误报最多」。
         规则名进列，才能 group by；塞进 message 里就永远统计不出来。
     """
+    # 规范例外（A 于 2026-11-30 声明）：告警用 code 标识、用 status 表达 open/closed，不设 is_active
+    schema_exempt = ('name', 'is_active')
     code = models.CharField(max_length=32, unique=True, verbose_name='告警编号')
     equipment = models.ForeignKey(
         Equipment, on_delete=models.CASCADE,
@@ -272,6 +276,8 @@ class MaintenanceOrder(models.Model):
         不拿开始/结束时间让报表自己减：中间等备件、等班次的时间不算维修时间，
         现场填的这个数才是真实的。
     """
+    # 规范例外（A 于 2026-11-30 声明）：维修工单用 code 标识、用 status 表达状态
+    schema_exempt = ('name', 'is_active')
     code = models.CharField(max_length=32, unique=True, verbose_name='工单编号')
     equipment = models.ForeignKey(
         Equipment, on_delete=models.CASCADE,
@@ -379,6 +385,8 @@ class InspectionRecord(models.Model):
     这样「点检发现问题 -> 告警 -> 维修工单」是一条连续可追的链，
     而不是三张互不相干的表。
     """
+    # 规范例外（A 于 2026-11-30 声明）：点检记录明细，挂在点检计划上
+    schema_exempt = ('code', 'name', 'is_active', 'created_at')
     plan = models.ForeignKey(
         InspectionPlan, on_delete=models.CASCADE,
         related_name='records', verbose_name='点检计划',

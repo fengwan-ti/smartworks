@@ -220,6 +220,8 @@ class AlgorithmParam(models.Model):
     name 固定取值：T4_SURFACE_DEFECT（缺陷检测）/ T5_OBJECT_RECOGNIZE（识别）。
     detect/recognize 读库优先，查不到回退 preprocess.DEFAULT_PARAMS。
     """
+    # 规范例外（A 于 2026-11-30 声明）：算法参数是配置项（键值对），无独立业务编码
+    schema_exempt = ('code', 'name', 'is_active', 'created_at')
     name = models.CharField(max_length=64, unique=True, verbose_name='参数组名')
     params = models.JSONField(default=dict, verbose_name='参数')
     remark = models.CharField(max_length=255, blank=True, default='', verbose_name='备注')

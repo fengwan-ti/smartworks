@@ -4,10 +4,37 @@
 同文件两人同时改会让合并冲突变成常态。所以 D 的类一律放 *_finished.py，
 在 urls.py 里各挂各的路由。
 """
+from django.utils import timezone
 from rest_framework import serializers
 
 from apps.inventory.models_finished import FinishedInbound, Shipment, ShipmentItem
+from apps.inventory.models_warehouse import Batch
 from apps.inventory.services_finished import batch_available_qty
+
+
+def _ensure_finished_batch(product, work_order_code=''):
+    """按工单取/建成品批次。
+
+    为什么放在序列化器而不是完工逻辑里：
+      完工在 planning/production（B、C 的代码），跨过去改会让依赖更绕。
+      入库单是成品批次的第一个真实使用者，在这里兜底最省事；
+      同一工单重复入库会复用同一批次，不会每次新建一堆。
+    """
+    code = (work_order_code or '').strip()
+    batch_no = ('FG-%s' % code) if code else (
+        'FG-%s-%s' % (product.code,
+                      timezone.localdate().strftime('%Y%m%d')))
+    batch, _ = Batch.objects.get_or_create(
+        batch_no=batch_no,
+        defaults={
+            'product': product,
+            'source_type': 'production',
+            'in_date': timezone.localdate(),
+            'qty': 0,
+            'remark': '工单完工自动生成的成品批次',
+        },
+    )
+    return batch
 
 
 class FinishedInboundSerializer(serializers.ModelSerializer):
@@ -16,6 +43,12 @@ class FinishedInboundSerializer(serializers.ModelSerializer):
     product_name = serializers.CharField(source='product.name', read_only=True)
     batch_no = serializers.CharField(source='batch.batch_no', read_only=True)
     warehouse_name = serializers.CharField(source='warehouse.name', read_only=True)
+    # 可选：不传就按工单自动生成成品批次（见 _ensure_finished_batch）
+    batch = serializers.PrimaryKeyRelatedField(
+        queryset=Batch.objects.all(), required=False, allow_null=True)
+    # 入库日期默认今天：业务上就是"今天入的库"，不该逼前端每次填
+    inbound_date = serializers.DateField(
+        required=False, default=timezone.localdate)
 
     class Meta:
         model = FinishedInbound
@@ -25,6 +58,14 @@ class FinishedInboundSerializer(serializers.ModelSerializer):
                   'status', 'status_label', 'operator', 'remark',
                   'created_at', 'updated_at')
         read_only_fields = ('code', 'status', 'operator', 'created_at', 'updated_at')
+
+    def create(self, validated_data):
+        """建单：没给批次就按工单生成成品批次。"""
+        if not validated_data.get('batch'):
+            validated_data['batch'] = _ensure_finished_batch(
+                validated_data['product'],
+                validated_data.get('work_order_code', ''))
+        return super().create(validated_data)
 
     def validate(self, attrs):
         """批次必须属于这张单上的产品，否则是填错了（报 14104）。"""

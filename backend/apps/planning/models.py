@@ -33,6 +33,8 @@ class OperationStatus(models.TextChoices):
 
 class WorkOrder(models.Model):
     """生产工单：一个产品一张工单（数量来自 MPS）。"""
+    # 规范例外（A 于 2026-11-30 声明）：工单用 code 标识、用 status 表达全生命周期，不设 is_active
+    schema_exempt = ('name', 'is_active')
     code = models.CharField(max_length=32, unique=True, verbose_name='工单号')
     product = models.ForeignKey(
         'masterdata.Product', on_delete=models.PROTECT,
@@ -76,6 +78,8 @@ class WorkOrder(models.Model):
 
 class WorkOrderOperation(models.Model):
     """工单工序：每道工序一条，记录实际选择的设备与计划时间。"""
+    # 规范例外（A 于 2026-11-30 声明）：工序级执行行，挂在工单上，由 (work_order, seq) 唯一确定
+    schema_exempt = ('code', 'name', 'is_active', 'created_at')
     work_order = models.ForeignKey(
         WorkOrder, on_delete=models.CASCADE,
         related_name='operations', verbose_name='工单',
@@ -126,6 +130,8 @@ class WorkOrderOperation(models.Model):
 
 class SchedulePlan(models.Model):
     """一次排产的结果（工单/工序的时间与设备分配 + KPI）。"""
+    # 规范例外（A 于 2026-11-30 声明）：排产方案用 status 表达 draft/applied
+    schema_exempt = ('is_active',)
     code = models.CharField(max_length=32, unique=True, verbose_name='方案编码')
     name = models.CharField(max_length=128, verbose_name='方案名称')
     mps = models.ForeignKey(
@@ -154,6 +160,8 @@ class SchedulePlan(models.Model):
 
 class SchedulePlanDetail(models.Model):
     """排产方案明细：一条 = 一道工序的时间条（甘特图数据源）。"""
+    # 规范例外（A 于 2026-11-30 声明）：排产明细行，挂在方案上
+    schema_exempt = ('code', 'name', 'is_active', 'created_at')
     plan = models.ForeignKey(
         SchedulePlan, on_delete=models.CASCADE,
         related_name='details', verbose_name='方案',
