@@ -69,6 +69,37 @@
       </div>
     </div>
 
+    <!-- 按角色的待办卡片：不同岗位登录看到的是自己该处理的事 -->
+    <div class="sw-card" v-if="todoCards.length">
+      <div class="card-title">
+        <span>我的待办</span>
+        <span class="dim small">
+          角色 {{ roleCodes.join(' / ') || '—' }} ｜
+          共 {{ todoCards.length }} 项，{{ actionableCount }} 项待处理
+        </span>
+      </div>
+      <div class="todo-grid">
+        <div
+          v-for="c in todoCards"
+          :key="c.key"
+          class="todo-card"
+          :class="'lv-' + c.level"
+          @click="go(c.path)"
+        >
+          <div class="todo-label">{{ c.label }}</div>
+          <div class="todo-count">{{ c.count }}</div>
+          <div class="todo-foot">
+            <span class="todo-level">{{ levelText(c.level) }}</span>
+            <span class="todo-go">去处理 →</span>
+          </div>
+        </div>
+      </div>
+      <div class="dim small todo-hint">
+        每张卡的数字都是实时 count；截止提醒靠角色算，不是写死的。
+        点卡片直接跳到对应页面。
+      </div>
+    </div>
+
     <!-- 当前账号可见范围（权限演示用） -->
     <div class="sw-card me-card" v-if="me">
       <div class="card-title"><span>当前账号</span></div>
@@ -109,16 +140,34 @@
  *   状态明确、排查容易。实测稳态 8ms。
  */
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import request from '@/utils/request'
 import { usePolling } from '@/composables/usePolling'
 import { demoError, demoPaginated, demoSuccess } from '@/api/core'
 
+const router = useRouter()
 const network = ref(null)
 const tasks = ref([])
 const taskDone = ref(0)
 const taskTotal = ref(0)
 const me = ref(null)
 const lastResult = ref('')
+const todoCards = ref([])
+const roleCodes = ref([])
+
+const actionableCount = computed(
+  () => todoCards.value.filter((c) => Number(c.count) > 0).length
+)
+
+function levelText(level) {
+  if (level === 'danger') return '需立即处理'
+  if (level === 'warning') return '待处理'
+  return '查看'
+}
+
+function go(path) {
+  if (path) router.push(path)
+}
 
 const kpis = ref([
   { label: '产品', value: '—', sub: '主数据', color: '#162E58' },
@@ -149,6 +198,10 @@ async function load() {
     taskDone.value = (data && data.task_done) || 0
     taskTotal.value = (data && data.task_total) || 0
     me.value = (data && data.me) || null
+
+    const todo = (data && data.todo) || {}
+    todoCards.value = todo.cards || []
+    roleCodes.value = todo.role_codes || []
   } catch (e) {
     console.error('[Dashboard] 加载聚合数据失败', e)
   }
@@ -321,6 +374,66 @@ onMounted(load)
   line-height: 1.6;
   max-height: 200px;
   overflow: auto;
+}
+/* ---------------- 我的待办（按角色） ---------------- */
+.todo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 12px;
+}
+.todo-card {
+  border: 1px solid #eef1f5;
+  border-left-width: 4px;
+  border-left-color: #c9d2dd;
+  border-radius: 8px;
+  padding: 12px 14px;
+  background: #fcfdfe;
+  cursor: pointer;
+  transition: box-shadow 0.15s, transform 0.15s;
+}
+.todo-card:hover {
+  box-shadow: 0 4px 14px rgba(22, 46, 88, 0.1);
+  transform: translateY(-2px);
+}
+.todo-card.lv-danger {
+  border-left-color: #b02a1e;
+  background: #fdf6f5;
+}
+.todo-card.lv-warning {
+  border-left-color: #c05a1e;
+  background: #fdf9f5;
+}
+.todo-card.lv-info {
+  border-left-color: #0b7b84;
+}
+.todo-label {
+  font-size: 12.5px;
+  color: #4a5a70;
+}
+.todo-count {
+  font-size: 26px;
+  font-weight: 700;
+  color: #162e58;
+  line-height: 1.25;
+  margin: 2px 0 4px;
+}
+.todo-card.lv-danger .todo-count {
+  color: #b02a1e;
+}
+.todo-card.lv-warning .todo-count {
+  color: #c05a1e;
+}
+.todo-foot {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #9aa7b4;
+}
+.todo-go {
+  color: #0b7b84;
+}
+.todo-hint {
+  margin-top: 10px;
 }
 @media (max-width: 1200px) {
   .kpi-row {
