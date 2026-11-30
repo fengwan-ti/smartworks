@@ -52,3 +52,7 @@ pip-ephem-wheel-cache-*
 pip-install-*
 pip-unpack-*
 pip-*
+
+# 本地二进制（cloudflared 等），不入库
+bin/
+*.exe

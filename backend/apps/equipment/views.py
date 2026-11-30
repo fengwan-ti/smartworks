@@ -16,6 +16,7 @@ W3 新增（传感器读数）：
     POST          /api/v1/equipment/sensor-readings/simulate/       生成一段模拟读数
     GET           /api/v1/equipment/sensor-readings/states/         三类状态的样本占比
 """
+from django.utils import timezone
 from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -39,9 +40,11 @@ from apps.equipment.filters import (
 from apps.equipment.models import (
     Alarm,
     Equipment,
+    EquipmentStatusLog,
     InspectionRecord,
     InspectionPlan,
     MaintenanceOrder,
+    OeeRecord,
     SensorReading,
 )
 from apps.equipment.serializers import (
@@ -52,13 +55,17 @@ from apps.equipment.serializers import (
     EquipmentBriefSerializer,
     EquipmentCapabilitySerializer,
     EquipmentSerializer,
+    EquipmentStatusLogSerializer,
     InspectionPlanSerializer,
     InspectionRecordCreateSerializer,
     InspectionRecordSerializer,
     MaintenanceFinishSerializer,
     MaintenanceOrderSerializer,
+    OeeComputeSerializer,
+    OeeRecordSerializer,
     SensorReadingSerializer,
     SensorSimulateSerializer,
+    StatusLogCreateSerializer,
 )
 
 
@@ -140,6 +147,18 @@ class EquipmentViewSet(viewsets.ModelViewSet):
     def capability_matrix(self, request):
         """设备 × 工序 能力矩阵，前端画热力图用。"""
         return Response(services.capability_matrix())
+
+    @action(detail=True, methods=['get'], url_path='tool-life')
+    def tool_life(self, request, pk=None):
+        """单台设备的刀具寿命：额定 / 已用 / 剩余 / 是否超。只读，不自动开单。"""
+        return Response(services.check_tool_life(self.get_object(), auto_ticket=False))
+
+    @action(detail=False, methods=['post'], url_path='tool-life-scan')
+    def tool_life_scan(self, request):
+        """批量扫描并按需开换刀工单。auto_ticket=false 时只看不开。"""
+        code = request.data.get('equipment_code') or None
+        auto = request.data.get('auto_ticket', True)
+        return Response(services.scan_tool_life(code, auto_ticket=bool(auto)))
 
     @action(detail=False, methods=['get'], url_path='next-code')
     def next_code(self, request):
@@ -429,3 +448,142 @@ class InspectionRecordViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = InspectionRecordSerializer
     filterset_class = InspectionRecordFilter
     ordering = ('-checked_at',)
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# W7：运行状态流水 / OEE
+# ══════════════════════════════════════════════════════════════════════════
+
+class EquipmentStatusLogViewSet(viewsets.ModelViewSet):
+    """运行状态流水。写入走 switch_status，**不允许 PATCH 改时间**。
+
+    为什么不给 PUT/PATCH：时间轴是可审计数据，改了就没法解释 OEE 怎么来的。
+    写错了就再补一段正确的（留痕），不要改历史。
+    """
+    queryset = EquipmentStatusLog.objects.select_related(
+        'equipment', 'alarm').all()
+    serializer_class = EquipmentStatusLogSerializer
+    http_method_names = ['get', 'post', 'head', 'options']
+    ordering = ('-started_at',)
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        params = self.request.query_params
+        code = params.get('equipment_code')
+        if code:
+            qs = qs.filter(equipment__code=code)
+        date = params.get('stat_date')
+        if date:
+            from datetime import date as _date
+            qs = qs.filter(started_at__date=_date.fromisoformat(date))
+        status = params.get('run_status')
+        if status:
+            qs = qs.filter(run_status=status)
+        return qs
+
+    def create(self, request, *args, **kwargs):
+        serializer = StatusLogCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        equipment = Equipment.objects.filter(pk=data['equipment']).first()
+        if equipment is None:
+            raise BizError(14314, '设备不存在')
+        alarm = None
+        if data.get('alarm'):
+            alarm = Alarm.objects.filter(pk=data['alarm']).first()
+        log = services.switch_status(
+            equipment, data['run_status'],
+            stop_reason=data.get('stop_reason') or '',
+            at=data.get('started_at'),
+            source=data.get('source') or 'manual',
+            alarm=alarm,
+        )
+        if data.get('remark'):
+            log.remark = data['remark']
+            log.save(update_fields=['remark'])
+        return Response(EquipmentStatusLogSerializer(log).data, status=201)
+
+    @action(detail=True, methods=['post'], url_path='close')
+    def close(self, request, pk=None):
+        """手动结束一段。正常情况下 switch_status 会自动关，这个接口给补录用。"""
+        log = services.close_status_log(self.get_object())
+        return Response(EquipmentStatusLogSerializer(log).data)
+
+
+class OeeRecordViewSet(viewsets.ReadOnlyModelViewSet):
+    """OEE 日记录（只读）。重算走 /oee-records/compute/，覆盖当天旧值。"""
+    queryset = OeeRecord.objects.select_related('equipment').all()
+    serializer_class = OeeRecordSerializer
+    ordering = ('-stat_date', 'equipment__code')
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        params = self.request.query_params
+        code = params.get('equipment_code')
+        if code:
+            qs = qs.filter(equipment__code=code)
+        date = params.get('stat_date')
+        if date:
+            qs = qs.filter(stat_date=date)
+        date_from = params.get('date_from')
+        if date_from:
+            qs = qs.filter(stat_date__gte=date_from)
+        date_to = params.get('date_to')
+        if date_to:
+            qs = qs.filter(stat_date__lte=date_to)
+        return qs
+
+    @action(detail=False, methods=['post'], url_path='compute')
+    def compute(self, request):
+        """按日重算 OEE。幂等：同一天重复跑覆盖旧值，不会翻倍。"""
+        from datetime import date as _date
+
+        serializer = OeeComputeSerializer(data=request.data or {})
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        stat_date = data.get('stat_date') or timezone.localdate()
+
+        qs = Equipment.objects.filter(is_active=True)
+        if data.get('equipment_ids'):
+            qs = qs.filter(pk__in=data['equipment_ids'])
+        if not data.get('include_excluded'):
+            qs = qs.filter(oee_excluded=False)
+
+        rows = []
+        for equipment in qs:
+            rows.append({
+                'equipment_id': equipment.id,
+                'equipment_code': equipment.code,
+                **services.build_oee_record(equipment, stat_date, save=True),
+            })
+        return Response({
+            'stat_date': stat_date.isoformat(),
+            'count': len(rows),
+            'rows': rows,
+        })
+
+
+class OeeSummaryView(APIView):
+    """OEE 汇总：逐设备 + 时间加权整体值。看板首页用这一个接口。"""
+
+    def get(self, request):
+        from datetime import date as _date
+
+        raw_date = request.query_params.get('stat_date')
+        try:
+            stat_date = _date.fromisoformat(raw_date) if raw_date else timezone.localdate()
+        except ValueError:
+            raise BizError(14221, 'stat_date 格式应为 YYYY-MM-DD')
+
+        try:
+            days = int(request.query_params.get('days') or 1)
+        except ValueError:
+            raise BizError(14222, 'days 必须是整数')
+        days = max(1, min(days, 90))
+
+        return Response(services.oee_summary(
+            stat_date,
+            days=days,
+            equipment_code=request.query_params.get('equipment_code') or None,
+            only_counted=request.query_params.get('include_excluded') not in ('1', 'true'),
+        ))

@@ -86,3 +86,26 @@ export function fetchInspectionRecords(planId) {
 export function recordInspection(planId, data) {
   return request.post(`/equipment/inspection-plans/${planId}/records/`, data)
 }
+
+// ---- 运行状态流水与 OEE（W7）----
+export function fetchStatusLogs(params) {
+  return request.get('/equipment/status-logs/', { params })
+}
+
+export function createStatusLog(data) {
+  return request.post('/equipment/status-logs/', data)
+}
+
+export function fetchOeeRecords(params) {
+  return request.get('/equipment/oee-records/', { params })
+}
+
+/** 看板主接口：逐设备行 + 时间加权整体 OEE。 */
+export function fetchOeeSummary(params) {
+  return request.get('/equipment/oee/summary/', { params })
+}
+
+/** 按日重算，幂等；返回每台设备的三率明细。 */
+export function computeOee(data = {}) {
+  return request.post('/equipment/oee-records/compute/', data)
+}

@@ -18,6 +18,7 @@ from apps.equipment.constants import (
     AlarmLevel,
     AlarmSource,
     AlarmStatus,
+    EquipmentRunStatus,
     EquipmentStatus,
     InspectionCycle,
     InspectionResult,
@@ -26,14 +27,17 @@ from apps.equipment.constants import (
     SensorChannel,
     SensorSource,
     StepType,
+    StopReason,
 )
 from apps.equipment.models import (
     Alarm,
     Equipment,
     EquipmentCapability,
+    EquipmentStatusLog,
     InspectionPlan,
     InspectionRecord,
     MaintenanceOrder,
+    OeeRecord,
 )
 
 
@@ -711,7 +715,7 @@ def next_maintenance_code():
 def create_maintenance_order(equipment, *, alarm=None,
                              order_type=MaintenanceType.CORRECTIVE, priority=3,
                              fault_desc='', assignee=None, planned_start=None,
-                             planned_end=None, remark=''):
+                             planned_end=None, remark='', is_tool_change=False):
     """开维修工单。**同一告警只开一张**（先查后建，和搬运任务同一套幂等思路）。"""
     if alarm is not None:
         existing = alarm.maintenance_orders.exclude(
@@ -731,6 +735,7 @@ def create_maintenance_order(equipment, *, alarm=None,
         planned_start=planned_start,
         planned_end=planned_end,
         remark=remark or '',
+        is_tool_change=bool(is_tool_change),
     )
     return order, True
 
@@ -810,6 +815,12 @@ def finish_maintenance(order, *, downtime_minutes=0, cause='', action='',
     )
     if order.alarm_id and order.alarm.status != AlarmStatus.CLOSED:
         close_alarm(order.alarm, remark=f'维修完成 {order.code}')
+
+    # 换刀工单完工 → 换刀周期从头计时。不回填这一列，下次扫描会立刻又报一次超寿命
+    if order.is_tool_change:
+        Equipment.objects.filter(id=order.equipment_id).update(
+            last_tool_change_at=order.finished_at or timezone.now(),
+        )
     return order
 
 
@@ -1004,3 +1015,439 @@ def record_inspection(plan, *, result=InspectionResult.OK, items=None,
         record.save(update_fields=['alarm'])
 
     return record
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# W7：运行状态流水与 OEE
+# ══════════════════════════════════════════════════════════════════════════
+
+def _day_window(stat_date):
+    """返回某一天的 [00:00, 次日 00:00) 两个带时区的时间点。"""
+    tz = timezone.get_current_timezone()
+    start = timezone.make_aware(datetime.combine(stat_date, datetime.min.time()), tz)
+    return start, start + timedelta(days=1)
+
+
+def open_status_log(equipment, run_status, *, stop_reason='', started_at=None,
+                    source='manual', alarm=None, remark=''):
+    """开启一段运行状态。**会先把该设备未结束的那段按同一时刻关掉**。
+
+    不允许两段并存（数据库有部分唯一约束兜底）。参数校验放在这里，
+    是为了让管理命令和接口走同一条路——两条路两种行为，最后一定对不上。
+    """
+    if run_status not in EquipmentRunStatus.values:
+        raise BizError(14311, f'未知的运行状态：{run_status}')
+    if run_status == EquipmentRunStatus.RUN:
+        stop_reason = ''            # run 没有停机原因，传了就丢掉，避免脏数据
+    elif stop_reason and stop_reason not in StopReason.values:
+        raise BizError(14312, f'未知的停机原因：{stop_reason}')
+
+    at = started_at or timezone.now()
+    open_log = EquipmentStatusLog.objects.filter(
+        equipment=equipment, ended_at__isnull=True, is_active=True,
+    ).first()
+    if open_log is not None:
+        close_status_log(open_log, ended_at=at)
+
+    return EquipmentStatusLog.objects.create(
+        equipment=equipment, run_status=run_status, stop_reason=stop_reason,
+        started_at=at, source=source, alarm=alarm, remark=remark,
+    )
+
+
+def close_status_log(log, *, ended_at=None):
+    """结束一段状态，回填持续分钟。结束时间早于开始时间直接报错。"""
+    end = ended_at or timezone.now()
+    if end < log.started_at:
+        raise BizError(14313, '结束时间早于开始时间')
+    minutes = int(round((end - log.started_at).total_seconds() / 60.0))
+    log.ended_at = end
+    log.duration_minutes = max(minutes, 0)
+    log.save(update_fields=['ended_at', 'duration_minutes'])
+    return log
+
+
+def switch_status(equipment, run_status, *, stop_reason='', at=None,
+                  source='manual', alarm=None):
+    """切换状态。**断点首尾相接**：新一段的开始时间 = 旧一段的结束时间。
+
+    为什么要强制相接：如果让调用方各自写结束时间，中间会留出几十秒的空隙，
+    一天累计下来能吃掉好几个百分点，OEE 会莫名其妙偏低且查不出原因。
+    """
+    return open_status_log(
+        equipment, run_status, stop_reason=stop_reason,
+        started_at=(at or timezone.now()), source=source, alarm=alarm,
+    )
+
+
+def status_minutes_in_day(equipment, stat_date):
+    """某台设备某一天的状态时长分布（分钟）。
+
+    跨天的段按**与当天窗口的交集**切分，不是按 started_at 归属整天：
+    夜班 20:00 到次日 08:00 的一段，必须给两天各记 4 小时和 8 小时，
+    整段算给起始那天会让次日 OEE 凭空多出一块运行时间。
+    未结束的段按「现在」截断。
+    """
+    day_start, day_end = _day_window(stat_date)
+    rows = EquipmentStatusLog.objects.filter(
+        equipment=equipment, is_active=True, started_at__lt=day_end,
+    ).filter(Q(ended_at__isnull=True) | Q(ended_at__gt=day_start))
+
+    buckets = {value: 0 for value in EquipmentRunStatus.values}
+    now = timezone.now()
+    for log in rows:
+        end = log.ended_at or now
+        lo = max(log.started_at, day_start)
+        hi = min(end, day_end)
+        if hi <= lo:
+            continue
+        minutes = int(round((hi - lo).total_seconds() / 60.0))
+        if minutes <= 0:
+            continue
+        buckets[log.run_status] = buckets.get(log.run_status, 0) + minutes
+    return buckets
+
+
+def compute_oee(*, run_minutes, setup_minutes=0, down_minutes=0, idle_minutes=0,
+                output_qty=0, good_qty=0, ideal_capacity_per_hour=0):
+    """OEE 三率计算。**纯函数：只吃数字，不碰 ORM，可脱离数据库单测**。
+
+    公式与边界：
+        plan = run + setup + down + idle          （off 未排产不计入）
+        A = run / plan           plan=0 → 0（没排产不是 100%，是没数据）
+        P = 产出 / (run/60 × 产能)   run=0 或产能=0 → 0
+        Q = 良品 / 产出          产出=0 → 0
+        OEE = A × P × Q
+
+    P 故意**不截断到 1**：算出 P>1 说明产能定额填低了，这是数据错误，
+    截断就把错误藏起来了。返回 warnings，让看板标黄、让人去改定额。
+    """
+    run_m = max(int(run_minutes or 0), 0)
+    setup_m = max(int(setup_minutes or 0), 0)
+    down_m = max(int(down_minutes or 0), 0)
+    idle_m = max(int(idle_minutes or 0), 0)
+    planned = run_m + setup_m + down_m + idle_m
+
+    out = float(output_qty or 0)
+    good = float(good_qty or 0)
+    cap = float(ideal_capacity_per_hour or 0)
+
+    availability = (run_m / planned) if planned > 0 else 0.0
+    theoretical = (run_m / 60.0) * cap
+    performance = (out / theoretical) if theoretical > 0 else 0.0
+    quality = (good / out) if out > 0 else 0.0
+    oee = availability * performance * quality
+
+    warnings = []
+    if planned == 0:
+        warnings.append('NO_PLAN')
+    if planned > 0 and run_m == 0:
+        warnings.append('NO_RUN')
+    if cap <= 0:
+        warnings.append('NO_CAPACITY')
+    if out > 0 and good > out:
+        warnings.append('GOOD_EXCEEDS_OUTPUT')
+    if performance > 1.0001:
+        warnings.append('PERFORMANCE_OVER_1')
+
+    return {
+        'planned_minutes': planned,
+        'run_minutes': run_m,
+        'setup_minutes': setup_m,
+        'down_minutes': down_m,
+        'idle_minutes': idle_m,
+        'output_qty': round(out, 3),
+        'good_qty': round(good, 3),
+        'ideal_capacity_per_hour': round(cap, 3),
+        'theoretical_output': round(theoretical, 3),
+        'availability': round(availability, 4),
+        'performance': round(performance, 4),
+        'quality': round(quality, 4),
+        'oee': round(oee, 4),
+        'warnings': warnings,
+    }
+
+
+def _step_types_of(equipment):
+    return list(
+        EquipmentCapability.objects.filter(equipment=equipment, is_active=True)
+        .values_list('step_type', flat=True)
+    )
+
+
+def allocate_day_output(equipment, stat_date):
+    """把当天报工量摊到这台设备上。**近似口径，报告里要写明**。
+
+    为什么需要摊：C 的报工表（mo_report_record）有工序类型和良品/不良数，
+    但**没有设备字段**——一条报工只说明「这道工序做了多少」，不说明在哪台机床上做的。
+    而 OEE 必须按设备算，所以要用「工序类型」这座桥：
+
+        设备能力表说「这台能干哪几种工序」→ 报工表说「这种工序今天做了多少」
+        → 同一工序只有一台设备能做：全给它
+        → 同一工序多台设备能做：按各设备当天运行分钟占比分摊
+
+    分摊的代价：两台同型号机床同时开工时，分不清活是谁干的，只能按时间比例。
+    这是**近似不是实测**。要精确，必须让报工带上 equipment_id —— 已写进给 C 的
+    接口需求（W7 依赖清单第 2 条），第一代先这么跑，报告里如实标注。
+    """
+    from apps.production.models import WorkReport
+
+    step_types = _step_types_of(equipment)
+    if not step_types:
+        return Decimal('0'), Decimal('0'), 'NO_CAPABILITY'
+
+    day_start, day_end = _day_window(stat_date)
+    reports = WorkReport.objects.filter(
+        is_active=True, status='normal', step_type__in=step_types,
+        end_time__gte=day_start, end_time__lt=day_end,
+    )
+
+    total_out = Decimal('0')
+    total_good = Decimal('0')
+    for step_type in step_types:
+        rows = reports.filter(step_type=step_type)
+        if not rows.exists():
+            continue
+        step_good = rows.aggregate(v=Sum('good_qty'))['v'] or Decimal('0')
+        step_bad = rows.aggregate(v=Sum('defect_qty'))['v'] or Decimal('0')
+        step_out = step_good + step_bad
+
+        peers = list(
+            EquipmentCapability.objects.filter(step_type=step_type, is_active=True)
+            .values_list('equipment_id', flat=True).distinct()
+        )
+        if len(peers) <= 1:
+            total_out += step_out
+            total_good += step_good
+            continue
+
+        # 多台设备都能做：按当天运行分钟占比分摊
+        my_run = status_minutes_in_day(equipment, stat_date).get(
+            EquipmentRunStatus.RUN, 0)
+        peer_runs = {}
+        for peer_id in peers:
+            peer = Equipment.objects.filter(pk=peer_id).first()
+            if peer is None:
+                continue
+            peer_runs[peer_id] = status_minutes_in_day(peer, stat_date).get(
+                EquipmentRunStatus.RUN, 0)
+        all_run = sum(peer_runs.values())
+        if all_run <= 0:
+            continue
+        share = Decimal(my_run) / Decimal(all_run)
+        total_out += step_out * share
+        total_good += step_good * share
+
+    return total_out, total_good, 'ALLOCATED_BY_STEP_TYPE'
+
+
+def build_oee_record(equipment, stat_date, *, output_qty=None, good_qty=None,
+                     save=True):
+    """算一台设备一天的 OEE 并落库（幂等：同一天重复算覆盖旧值）。
+
+    output_qty / good_qty 显式传入时以传入为准（手工补录/外部系统对接），
+    否则按 allocate_day_output 的近似口径从报工表摊。
+    """
+    buckets = status_minutes_in_day(equipment, stat_date)
+    if output_qty is None or good_qty is None:
+        auto_out, auto_good, source = allocate_day_output(equipment, stat_date)
+        output_qty = auto_out if output_qty is None else output_qty
+        good_qty = auto_good if good_qty is None else good_qty
+    else:
+        source = 'MANUAL'
+
+    cap = (EquipmentCapability.objects.filter(equipment=equipment, is_active=True)
+           .order_by('-capacity_per_hour').values_list('capacity_per_hour', flat=True)
+           .first()) or Decimal('0')
+
+    result = compute_oee(
+        run_minutes=buckets.get(EquipmentRunStatus.RUN, 0),
+        setup_minutes=buckets.get(EquipmentRunStatus.SETUP, 0),
+        down_minutes=buckets.get(EquipmentRunStatus.DOWN, 0),
+        idle_minutes=buckets.get(EquipmentRunStatus.IDLE, 0),
+        output_qty=output_qty, good_qty=good_qty,
+        ideal_capacity_per_hour=cap,
+    )
+    result['qty_source'] = source
+
+    if not save:
+        return result
+
+    defaults = {
+        'planned_minutes': result['planned_minutes'],
+        'run_minutes': result['run_minutes'],
+        'setup_minutes': result['setup_minutes'],
+        'down_minutes': result['down_minutes'],
+        'idle_minutes': result['idle_minutes'],
+        'output_qty': Decimal(str(result['output_qty'])),
+        'good_qty': Decimal(str(result['good_qty'])),
+        'ideal_capacity_per_hour': Decimal(str(result['ideal_capacity_per_hour'])),
+        'availability': Decimal(str(result['availability'])),
+        'performance': Decimal(str(result['performance'])),
+        'quality': Decimal(str(result['quality'])),
+        'oee': Decimal(str(result['oee'])),
+    }
+    record, _ = OeeRecord.objects.update_or_create(
+        equipment=equipment, stat_date=stat_date, defaults=defaults,
+    )
+    result['record_id'] = record.id
+    return result
+
+
+def oee_summary(stat_date, *, days=1, equipment_code=None, only_counted=True):
+    """按日期区间汇总 OEE：返回逐设备行 + 整体加权平均。
+
+    整体 OEE 用**时间加权**（ΣOEE×计划分钟 / Σ计划分钟），不是各行算术平均：
+    一台只排了 1 小时的设备，不该和排满 8 小时的设备等权。
+    """
+    date_to = stat_date
+    date_from = stat_date - timedelta(days=max(days - 1, 0))
+
+    qs = OeeRecord.objects.filter(
+        stat_date__gte=date_from, stat_date__lte=date_to, is_active=True,
+    ).select_related('equipment')
+    if equipment_code:
+        qs = qs.filter(equipment__code=equipment_code)
+    if only_counted:
+        qs = qs.filter(equipment__oee_excluded=False)
+
+    rows = []
+    total_weight = Decimal('0')
+    weighted = Decimal('0')
+    for rec in qs.order_by('stat_date', 'equipment__code'):
+        rows.append({
+            'equipment_id': rec.equipment_id,
+            'equipment_code': rec.equipment.code,
+            'equipment_name': rec.equipment.name,
+            'stat_date': rec.stat_date.isoformat(),
+            'planned_minutes': rec.planned_minutes,
+            'run_minutes': rec.run_minutes,
+            'setup_minutes': rec.setup_minutes,
+            'down_minutes': rec.down_minutes,
+            'idle_minutes': rec.idle_minutes,
+            'output_qty': float(rec.output_qty),
+            'good_qty': float(rec.good_qty),
+            'availability': float(rec.availability),
+            'performance': float(rec.performance),
+            'quality': float(rec.quality),
+            'oee': float(rec.oee),
+        })
+        total_weight += Decimal(rec.planned_minutes)
+        weighted += Decimal(rec.oee) * Decimal(rec.planned_minutes)
+
+    overall = float(weighted / total_weight) if total_weight > 0 else 0.0
+    return {
+        'date_from': date_from.isoformat(),
+        'date_to': date_to.isoformat(),
+        'rows': rows,
+        'overall_oee': round(overall, 4),
+        'equipment_count': len({r['equipment_id'] for r in rows}),
+    }
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# W7：刀具寿命 → 换刀工单闭环
+# ══════════════════════════════════════════════════════════════════════════
+
+def tool_running_hours(equipment, *, since=None, until=None):
+    """上次换刀以来的**累计运行小时**（只算 run，待机/故障不计）。
+
+    为什么不用日历时间：刀具磨的是切削时长，不是墙上的钟。
+    一台机器停了三天，日历过了 72 小时，但刀刃一点没磨；
+    按日历算会在停机后凭空报一次换刀，维修工到了现场发现刀是新的。
+
+    为什么不起点兜底到「最早一条运行流水」：
+    last_tool_change_at 为空说明这刀装上后就没换过（或数据是导入的），
+    从第一条运行记录开始累计，比从设备安装日期算更保守——
+    安装到投产之间那段空转不该算进刀具寿命。
+    """
+    until = until or timezone.now()
+    # 起点优先级：显式传入 > 上次换刀时间 > 最早一条运行流水
+    if since is None:
+        since = equipment.last_tool_change_at
+
+    qs = EquipmentStatusLog.objects.filter(
+        equipment=equipment, is_active=True,
+        run_status=EquipmentRunStatus.RUN, started_at__lt=until,
+    )
+    if since is not None:
+        qs = qs.filter(Q(ended_at__isnull=True) | Q(ended_at__gt=since))
+    logs = list(qs.order_by('started_at'))
+    if not logs:
+        return 0.0
+
+    if since is None:
+        since = logs[0].started_at
+
+    minutes = 0.0
+    for log in logs:
+        lo = max(log.started_at, since)
+        hi = min(log.ended_at or until, until)
+        if hi > lo:
+            minutes += (hi - lo).total_seconds() / 60.0
+    return round(minutes / 60.0, 2)
+
+
+def check_tool_life(equipment, *, auto_ticket=True, now=None):
+    """检查一台设备的刀具寿命，到点就开预防性换刀工单。
+
+    幂等：同设备已有未完成的换刀工单时**不再开第二张**。
+    没有这道检查，定时任务每跑一次就多一张工单，维修班会被刷屏。
+    """
+    life = float(equipment.tool_life_hours or 0)
+    if life <= 0:
+        return {
+            'equipment_code': equipment.code, 'tracked': False,
+            'life_hours': 0, 'used_hours': 0, 'remaining_hours': 0,
+            'overdue': False, 'order_code': '', 'created': False,
+        }
+
+    used = tool_running_hours(equipment, until=now)
+    overdue = used >= life
+
+    open_order = MaintenanceOrder.objects.filter(
+        equipment=equipment, is_tool_change=True,
+    ).exclude(
+        status__in=[MaintenanceStatus.DONE, MaintenanceStatus.CANCELLED],
+    ).first()
+
+    order = open_order
+    created = False
+    if overdue and auto_ticket and open_order is None:
+        order, created = create_maintenance_order(
+            equipment,
+            order_type=MaintenanceType.PREVENTIVE,
+            priority=2,
+            fault_desc=(f'刀具寿命到点：额定 {life:.1f} h，'
+                        f'已运行 {used:.1f} h，需更换'),
+            remark='由刀具寿命检查自动生成',
+            is_tool_change=True,
+        )
+
+    return {
+        'equipment_code': equipment.code,
+        'equipment_name': equipment.name,
+        'tracked': True,
+        'life_hours': round(life, 2),
+        'used_hours': used,
+        'remaining_hours': round(max(life - used, 0), 2),
+        'usage_ratio': round(used / life, 4) if life else 0,
+        'overdue': overdue,
+        'order_code': order.code if order else '',
+        'order_status': order.status if order else '',
+        'created': created,
+    }
+
+
+def scan_tool_life(equipment_code=None, *, auto_ticket=True):
+    """批量扫一遍（管理命令与接口共用）。只扫配了寿命的设备。"""
+    qs = Equipment.objects.filter(is_active=True, tool_life_hours__gt=0)
+    if equipment_code:
+        qs = qs.filter(code=equipment_code)
+    results = [check_tool_life(eq, auto_ticket=auto_ticket) for eq in qs]
+    return {
+        'checked': len(results),
+        'overdue': sum(1 for r in results if r['overdue']),
+        'created': sum(1 for r in results if r['created']),
+        'rows': results,
+    }

@@ -16,6 +16,7 @@ from apps.equipment.constants import (
     AlarmLevel,
     AlarmSource,
     AlarmStatus,
+    EquipmentRunStatus,
     EquipmentStatus,
     InspectionCycle,
     InspectionResult,
@@ -25,6 +26,7 @@ from apps.equipment.constants import (
     SensorChannel,
     SensorSource,
     StepType,
+    StopReason,
 )
 
 
@@ -57,6 +59,16 @@ class Equipment(models.Model):
         default=False, verbose_name='不计入 OEE',
         help_text='第一代 30 道工序基线里没用上的设备置 true（8# 去毛刺台），'
                   '否则 OEE 页面会把它算成"零产出设备"。W6 把去毛刺插进路线后改回 false',
+    )
+    tool_life_hours = models.DecimalField(
+        max_digits=8, decimal_places=2, default=0,
+        verbose_name='刀具额定寿命（小时）',
+        help_text='0 表示不跟踪。到点自动开预防性换刀工单，'
+                  '累计口径是「上次换刀以来的运行小时」，不是日历小时',
+    )
+    last_tool_change_at = models.DateTimeField(
+        null=True, blank=True, verbose_name='上次换刀时间',
+        help_text='换刀工单完工时自动回填；为空则从最早一条运行流水开始累计',
     )
     remark = models.CharField(max_length=255, blank=True, verbose_name='备注')
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
@@ -285,6 +297,11 @@ class MaintenanceOrder(models.Model):
         max_length=16, choices=MaintenanceType.choices,
         default=MaintenanceType.CORRECTIVE, verbose_name='类型',
     )
+    is_tool_change = models.BooleanField(
+        default=False, verbose_name='是否换刀工单',
+        help_text='刀具寿命到点自动开的那张。完工时会回填设备的 last_tool_change_at，'
+                  '换刀周期从此重新计时',
+    )
     status = models.CharField(
         max_length=16, choices=MaintenanceStatus.choices,
         default=MaintenanceStatus.CREATED, verbose_name='状态',
@@ -419,3 +436,162 @@ class InspectionRecord(models.Model):
 
     def __str__(self):
         return f'{self.plan_id}@{self.checked_at:%Y-%m-%d %H:%M}'
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# W7：运行状态流水 / OEE
+# ══════════════════════════════════════════════════════════════════════════
+
+class EquipmentStatusLog(models.Model):
+    """设备运行状态流水。**一行 = 一台设备在一段时间里处于同一种运行状态**。
+
+    为什么存「区间」而不是「时刻」：
+        OEE 的可用率是时间占比，必须知道每段持续多久。
+        只存状态变化时刻，查一天的时间账要写窗口函数把相邻两行配对，
+        口径一错（漏了当天最后一段）就整天才算错。
+        这里直接把 ended_at 和 duration_minutes 写死，查起来是一次 group by。
+
+    为什么允许多行同状态相邻：
+        上午待料 10:00-10:30、下午又待料 15:00-15:20，是两次独立的损失事件，
+        合并会把「几次」吃掉。要合计用 SUM，要归因用 GROUP BY stop_reason。
+
+    开区间约束：一台设备同一时刻最多只能有一个未结束的状态（ended_at IS NULL）。
+        没有这条约束，两次上报会叠在一起，时间账出现负数。
+    """
+    # 明细流水没有业务编码与中文名：(equipment, started_at) 已能唯一标识一段
+    schema_exempt = ('code', 'name')
+
+    equipment = models.ForeignKey(
+        Equipment, on_delete=models.CASCADE,
+        related_name='status_logs', verbose_name='设备',
+    )
+    run_status = models.CharField(
+        max_length=16, choices=EquipmentRunStatus.choices,
+        verbose_name='运行状态',
+        help_text='run 计入可用时间；setup/down/idle 是三类损失；off 不计入计划时间',
+    )
+    stop_reason = models.CharField(
+        max_length=16, choices=StopReason.choices, blank=True,
+        verbose_name='原因',
+        help_text='run 时留空；其它状态填原因，OEE 低了靠这一列定位该修什么',
+    )
+    started_at = models.DateTimeField(verbose_name='开始时间')
+    ended_at = models.DateTimeField(
+        null=True, blank=True, verbose_name='结束时间',
+        help_text='为空表示这一段还在进行中',
+    )
+    duration_minutes = models.IntegerField(
+        default=0, verbose_name='持续分钟',
+        help_text='结束时间写入时回填，未结束为 0',
+    )
+    source = models.CharField(
+        max_length=16, default='manual', verbose_name='来源',
+        help_text='manual 人工上报 / sensor 传感器推断 / system 系统自动（如告警停机）',
+    )
+    alarm = models.ForeignKey(
+        Alarm, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name='status_logs', verbose_name='关联告警',
+        help_text='由 critical 告警触发的停机，指回那条告警；人工上报留空',
+    )
+    remark = models.CharField(max_length=255, blank=True, verbose_name='备注')
+    is_active = models.BooleanField(default=True, verbose_name='是否有效')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    class Meta:
+        db_table = 'eq_equipment_status_log'
+        verbose_name = '设备状态流水'
+        verbose_name_plural = verbose_name
+        ordering = ['-started_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['equipment'],
+                condition=models.Q(ended_at__isnull=True),
+                name='uk_statuslog_open_per_eq',
+            ),
+        ]
+        indexes = [
+            models.Index(fields=['equipment', '-started_at'], name='ix_slog_eq_time'),
+            models.Index(fields=['run_status'], name='ix_slog_status'),
+        ]
+
+    def __str__(self):
+        return f'{self.equipment_id}/{self.run_status}@{self.started_at:%m-%d %H:%M}'
+
+
+class OeeRecord(models.Model):
+    """设备 OEE 日记录。**一行 = 一台设备一天**的 OEE 结论。
+
+    为什么要落库而不是每次现算：
+        ① 历史可追溯——三个月后翻出来看的是当天算完的值，不是用今天的能力参数重算的；
+        ② 能力表改了（换了新机床、改了工时定额）不该让去年 12 月的 OEE 跟着变，
+           所以 ideal_capacity_per_hour 在这里存一份**快照**；
+        ③ 看板要按月按车间聚合，现算等于每次扫全量流水。
+
+    公式（全部用分钟，全程整数，避免浮点误差进小数第三位）：
+        A 可用率 = run / plan
+        P 性能   = 实际产出 / (run/60 × 理论产能)
+        Q 良品率 = 良品 / 产出
+        OEE      = A × P × Q
+    其中 plan = run + setup + down + idle（off 不计入）。
+
+    P 的上限：理论产出算出来比实际小，说明产能定额填低了，
+        此时 P 会被算成 >1。这里**不截断**，截断会掩盖数据错误；
+        看板对 P>1 的设备标黄，让它显形。
+    """
+    # 按「设备 × 日期」唯一，没有单独的业务编码
+    schema_exempt = ('code', 'name')
+
+    equipment = models.ForeignKey(
+        Equipment, on_delete=models.CASCADE,
+        related_name='oee_records', verbose_name='设备',
+    )
+    stat_date = models.DateField(verbose_name='统计日期')
+    planned_minutes = models.IntegerField(default=0, verbose_name='计划生产分钟')
+    run_minutes = models.IntegerField(default=0, verbose_name='运行分钟')
+    setup_minutes = models.IntegerField(default=0, verbose_name='换型分钟')
+    down_minutes = models.IntegerField(default=0, verbose_name='故障停机分钟')
+    idle_minutes = models.IntegerField(default=0, verbose_name='待机分钟')
+    output_qty = models.DecimalField(
+        max_digits=12, decimal_places=3, default=0, verbose_name='总产出',
+    )
+    good_qty = models.DecimalField(
+        max_digits=12, decimal_places=3, default=0, verbose_name='良品数',
+    )
+    ideal_capacity_per_hour = models.DecimalField(
+        max_digits=12, decimal_places=3, default=0,
+        verbose_name='理论产能（件/小时）',
+        help_text='计算当天从设备能力表取的快照；能力表后改不影响历史',
+    )
+    availability = models.DecimalField(
+        max_digits=6, decimal_places=4, default=0, verbose_name='可用率 A',
+    )
+    performance = models.DecimalField(
+        max_digits=6, decimal_places=4, default=0, verbose_name='性能 P',
+    )
+    quality = models.DecimalField(
+        max_digits=6, decimal_places=4, default=0, verbose_name='良品率 Q',
+    )
+    oee = models.DecimalField(
+        max_digits=6, decimal_places=4, default=0, verbose_name='OEE',
+    )
+    is_active = models.BooleanField(default=True, verbose_name='是否有效')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+    updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+
+    class Meta:
+        db_table = 'eq_oee_record'
+        verbose_name = 'OEE 记录'
+        verbose_name_plural = verbose_name
+        ordering = ['-stat_date', 'equipment__code']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['equipment', 'stat_date'],
+                name='uk_oee_equipment_date',
+            ),
+        ]
+        indexes = [
+            models.Index(fields=['stat_date'], name='ix_oee_date'),
+        ]
+
+    def __str__(self):
+        return f'{self.equipment_id}@{self.stat_date}=OEE {float(self.oee):.2%}'
