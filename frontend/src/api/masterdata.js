@@ -77,3 +77,31 @@ export function listWorkstations(params) {
 export function workstationOptions() {
   return request.get('/masterdata/workstations/options/')
 }
+
+// ---------------- 物料 CRUD（占位页补齐用） ----------------
+export function createMaterial(data) {
+  return request.post('/masterdata/materials/', data)
+}
+export function updateMaterial(id, data) {
+  return request.patch(`/masterdata/materials/${id}/`, data)
+}
+export function deleteMaterial(id) {
+  return request.delete(`/masterdata/materials/${id}/`)
+}
+
+// ---------------- 车间 / 工位 CRUD ----------------
+export function createWorkshop(data) {
+  return request.post('/masterdata/workshops/', data)
+}
+export function updateWorkshop(id, data) {
+  return request.patch(`/masterdata/workshops/${id}/`, data)
+}
+export function createWorkstation(data) {
+  return request.post('/masterdata/workstations/', data)
+}
+export function updateWorkstation(id, data) {
+  return request.patch(`/masterdata/workstations/${id}/`, data)
+}
+export function deleteWorkstation(id) {
+  return request.delete(`/masterdata/workstations/${id}/`)
+}

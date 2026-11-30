@@ -274,24 +274,55 @@ const routes = [
         component: () => import('@/views/logistics/SchedulePlan.vue'),
         meta: { title: '调度工作台' }
       },
-      // 以下为尚未实现的页面，统一走占位组件。菜单树已通，页面按周次补齐。
-      // 已实现的路径**必须**从这里删掉，否则同名路由会冲突（后注册的覆盖前面的）。
-      ...['masterdata/materials|物料管理',
-        'masterdata/workshops|车间工位',
-        'equipment/list|设备台账',
-        'equipment/oee|OEE 分析',
-        'logistics/agvs|AGV 台账',
-        'logistics/tasks|搬运任务',
-        'inventory/finished-in|成品入库',
-        'inventory/aging|库龄分析'].map((item) => {
-        const [path, title] = item.split('|')
-        return {
-          path,
-          name: path.replaceAll('/', '-'),
-          component: () => import('@/views/common/Placeholder.vue'),
-          meta: { title }
-        }
-      })
+      // ---- 2026-11-30 补齐的 8 个页面（原本是占位）----
+      {
+        path: 'masterdata/materials',
+        name: 'masterdata-materials',
+        component: () => import('@/views/masterdata/MaterialList.vue'),
+        meta: { title: '物料管理' }
+      },
+      {
+        path: 'masterdata/workshops',
+        name: 'masterdata-workshops',
+        component: () => import('@/views/masterdata/WorkstationList.vue'),
+        meta: { title: '车间工位' }
+      },
+      {
+        path: 'equipment/list',
+        name: 'equipment-list',
+        component: () => import('@/views/equipment/EquipmentList.vue'),
+        meta: { title: '设备台账' }
+      },
+      {
+        path: 'equipment/oee',
+        name: 'equipment-oee',
+        component: () => import('@/views/equipment/OeeBoard.vue'),
+        meta: { title: 'OEE 分析' }
+      },
+      {
+        path: 'logistics/agvs',
+        name: 'logistics-agvs',
+        component: () => import('@/views/logistics/AgvList.vue'),
+        meta: { title: 'AGV 台账' }
+      },
+      {
+        path: 'logistics/tasks',
+        name: 'logistics-tasks',
+        component: () => import('@/views/logistics/TaskList.vue'),
+        meta: { title: '搬运任务' }
+      },
+      {
+        path: 'inventory/finished-in',
+        name: 'inventory-finished-in',
+        component: () => import('@/views/inventory/FinishedInboundList.vue'),
+        meta: { title: '成品入库' }
+      },
+      {
+        path: 'inventory/aging',
+        name: 'inventory-aging',
+        component: () => import('@/views/inventory/StockAging.vue'),
+        meta: { title: '库龄分析' }
+      }
     ]
   },
   {

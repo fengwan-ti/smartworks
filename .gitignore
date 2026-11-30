@@ -57,3 +57,6 @@ pip-*
 *.sqlite3
 *.sqlite3.*
 *.sqlite3.bak*
+
+# 前端语法检查的临时产物（scripts/check_js_syntax.py 生成）
+frontend/.jscheck/
