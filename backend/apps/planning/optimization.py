@@ -364,6 +364,95 @@ def validate_plan(plan):
     return errors
 
 
+def optimize_dispatch(work_order_id, *, time_limit: int = 5):
+    """派工上位替代：用 CP-SAT 在合格人员之间做负载均衡。
+
+    规则版 `auto_assign_operations` 是“逐工序选当前负载最小的人”，
+    对工序顺序敏感、容易把后面的活压给同一个人；这里把整张工单的工序
+    一起分配，目标是最小化“最大个人任务数”，同等负载下优先高技能。
+    没有 OR-Tools 时返回 None，调用方回退贪心。
+    """
+    if cp_model is None:
+        return None
+
+    from . import services
+    from .models import LEVEL_ORDER, OperationStatus, WorkOrder
+
+    try:
+        wo = WorkOrder.objects.get(pk=work_order_id)
+    except WorkOrder.DoesNotExist as exc:
+        raise BizError(12018, f'工单不存在：{work_order_id}') from exc
+    ops = list(wo.operations.exclude(status=OperationStatus.COMPLETED).order_by('seq'))
+    if not ops:
+        raise BizError(12017, '工单没有可派工的工序')
+
+    candidates = {}
+    skipped = []
+    for op in ops:
+        users = list(services.qualified_users_for(op.step_type))
+        if not users:
+            skipped.append({'seq': op.seq, 'step_type': op.step_type,
+                            'reason': '没有合格操作工'})
+            continue
+        candidates[op.seq] = users
+    if not candidates:
+        return {'work_order_id': wo.id, 'work_order_code': wo.code,
+                'assigned': [], 'skipped': skipped, 'strategy': 'cpsat'}
+
+    user_ids = sorted({u.user_id for users in candidates.values() for u in users})
+    model = cp_model.CpModel()
+    assign = {}
+    for op in ops:
+        if op.seq not in candidates:
+            continue
+        assign[op.seq] = {
+            uid: model.NewBoolVar(f'a_{op.seq}_{uid}') for uid in user_ids
+            if any(u.user_id == uid for u in candidates[op.seq])
+        }
+        model.AddExactlyOne(assign[op.seq].values())
+
+    loads = []
+    for uid in user_ids:
+        load = model.NewIntVar(0, len(ops), f'load_{uid}')
+        model.Add(load == sum(assign[seq][uid] for seq in assign if uid in assign[seq]))
+        loads.append((uid, load))
+    max_load = model.NewIntVar(0, len(ops), 'max_load')
+    model.AddMaxEquality(max_load, [v for _, v in loads])
+
+    # 同等最大负载下，优先高技能（等级分越高越好）
+    skill_score = []
+    for seq, vars_by_user in assign.items():
+        for uid, var in vars_by_user.items():
+            level = next(u.level for u in candidates[seq] if u.user_id == uid)
+            skill_score.append(LEVEL_ORDER.get(level, 0) * var)
+    model.Minimize(max_load * 100 - sum(skill_score))
+
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = float(max(1, time_limit))
+    solver.parameters.num_search_workers = 8
+    status = solver.Solve(model)
+    if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        return None
+
+    assigned = []
+    for op in ops:
+        if op.seq not in assign:
+            continue
+        uid = next(uid for uid, var in assign[op.seq].items() if solver.Value(var))
+        user = next(u.user for u in candidates[op.seq] if u.user_id == uid)
+        op.operator_user = user
+        op.operator = user.display_name
+        if op.status == OperationStatus.PENDING:
+            op.status = OperationStatus.DISPATCHED
+        op.save(update_fields=['operator_user', 'operator', 'status'])
+        assigned.append({'seq': op.seq, 'step_type': op.step_type,
+                         'operator_user_id': user.id, 'operator': user.display_name,
+                         'level': next(u.level for u in candidates[op.seq]
+                                       if u.user_id == uid)})
+    return {'work_order_id': wo.id, 'work_order_code': wo.code,
+            'assigned': assigned, 'skipped': skipped, 'strategy': 'cpsat'}
+
+
 def optimize_plan(plan, *, time_limit: int = 10, changeover_scale: float = 1.0):
     """规则版方案 → CP-SAT 优化；失败时保留规则版并标记 fallback。"""
     ok, payload = solve_plan(plan, time_limit=time_limit, changeover_scale=changeover_scale)

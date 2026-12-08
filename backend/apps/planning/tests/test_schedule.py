@@ -170,6 +170,19 @@ class DispatchTests(ScheduleFixture):
         self.wo.operations.get(seq=20)
         self.assertEqual(self.wo.operations.get(seq=20).operator_user_id, self.op1.id)
 
+    def test_auto_assign_cpsat(self):
+        try:
+            import ortools  # noqa: F401
+        except ImportError:
+            self.skipTest('ortools 未安装')
+        resp = self.client.post(
+            f'{WOS}{self.wo.id}/auto-assign/', {'strategy': 'cpsat'}, format='json')
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.data['strategy'], 'cpsat')
+        self.assertEqual(len(resp.data['assigned']), 1)
+        self.assertEqual(resp.data['assigned'][0]['seq'], 20)
+        self.assertEqual(self.wo.operations.get(seq=20).operator_user_id, self.op1.id)
+
     def test_assign_unqualified_12025(self):
         resp = self.client.post(
             f'{WOS}{self.wo.id}/operations/20/assign/',

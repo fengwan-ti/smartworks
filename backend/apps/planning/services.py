@@ -411,8 +411,20 @@ def assign_operation(work_order_id, seq, user_id):
     return op
 
 
-def auto_assign_operations(work_order_id):
-    """整张工单自动派工：每道工序按技能找合格人员，优先派给当前任务最少的人。"""
+def auto_assign_operations(work_order_id, strategy='greedy'):
+    """整张工单自动派工：每道工序按技能找合格人员。
+
+    strategy='greedy'：逐工序选当前负载最小的人（默认，保证有结果）
+    strategy='cpsat' ：整张工单一起做负载均衡，失败回退 greedy
+    """
+    if strategy not in ('greedy', 'cpsat'):
+        raise BizError(12004, f'不支持的派工策略：{strategy}')
+    if strategy == 'cpsat':
+        from .optimization import optimize_dispatch
+        result = optimize_dispatch(work_order_id)
+        if result is not None:
+            return result
+
     from django.db.models import Count
 
     from apps.core.models import User

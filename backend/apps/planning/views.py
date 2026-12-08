@@ -117,8 +117,9 @@ class WorkOrderViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'], url_path='auto-assign')
     def auto_assign(self, request, pk=None):
-        """整张工单自动派工。"""
-        return Response(services.auto_assign_operations(self.get_object().id))
+        """整张工单自动派工；strategy=cpsat 做负载均衡，默认 greedy。"""
+        return Response(services.auto_assign_operations(
+            self.get_object().id, strategy=request.data.get('strategy', 'greedy')))
 
     @action(detail=True, methods=['post'],
             url_path=r'operations/(?P<seq>[^/.]+)/assign')
