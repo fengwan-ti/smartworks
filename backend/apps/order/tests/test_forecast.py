@@ -37,6 +37,19 @@ class ForecastApiTests(APITestCase):
         self.assertEqual(len(result['forecast']), 2)
         self.assertEqual(DemandForecast.objects.count(), 2)
 
+    def test_run_auto_model(self):
+        resp = self.client.post(RUN, {'products': ['PF-PL-001'],
+                                      'model': 'auto', 'horizon': 2},
+                                format='json')
+        self.assertEqual(resp.status_code, 200, resp.data)
+        result = resp.data['results'][0]
+        self.assertEqual(result['requested_model'], 'auto')
+        self.assertIn(result['selected_model'], ('moving_average', 'seasonal_naive',
+                                                 'exp_smoothing', 'sarima', 'ensemble'))
+        self.assertEqual(result['model'], result['selected_model'])
+        self.assertGreaterEqual(len(result['candidates']), 4)
+        self.assertEqual(len(result['forecast']), 2)
+
     def test_unknown_model_19402(self):
         resp = self.client.post(RUN, {'products': ['PF-PL-001'], 'model': 'lstm'},
                                 format='json')

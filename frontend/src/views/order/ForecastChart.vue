@@ -8,8 +8,10 @@
             <div class="sub">数据：data/teacher-orders-6parts-weekly.csv（261 周 × 6 零件）· 测试集最后 8 周 · 主指标 MAPE</div>
           </div>
           <div class="actions">
-            <el-select v-model="model" style="width: 170px">
+            <el-select v-model="model" style="width: 190px">
+              <el-option label="自动选模（推荐）" value="auto" />
               <el-option label="SARIMA（主模型）" value="sarima" />
+              <el-option label="加权集成 Ensemble" value="ensemble" />
               <el-option label="指数平滑" value="exp_smoothing" />
               <el-option label="移动平均 MA(4)" value="moving_average" />
               <el-option label="季节朴素（基线）" value="seasonal_naive" />
@@ -26,6 +28,11 @@
       <template v-else>
         <el-table :data="results" border size="small" style="margin-bottom: 12px">
           <el-table-column prop="product" label="产品编码" width="120" />
+          <el-table-column label="模型" width="120">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.model === 'ensemble' ? 'success' : 'info'">{{ row.model }}</el-tag>
+            </template>
+          </el-table-column>
           <el-table-column label="MAPE" width="110" align="right">
             <template #default="{ row }">
               <el-tag :type="row.mape < row.baseline_seasonal_mape ? 'success' : 'warning'" size="small">{{ row.mape }}%</el-tag>
@@ -66,7 +73,7 @@ import { ElMessage } from 'element-plus'
 import { runForecast } from '@/api/order'
 import { productOptions } from '@/api/masterdata'
 
-const model = ref('sarima')
+const model = ref('auto')
 const horizon = ref(8)
 const running = ref(false)
 const results = ref([])

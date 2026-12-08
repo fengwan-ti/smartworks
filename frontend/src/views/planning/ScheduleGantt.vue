@@ -5,13 +5,17 @@
         <div class="head">
           <div>
             <div class="title">排产方案与甘特图</div>
-            <div class="sub">规则版：交期优先 → 最早可用设备 → 换型矩阵加换型时间；下料/检验不占设备</div>
+            <div class="sub">规则版保底，CP-SAT 在可行解上优化；交期/设备能力/换型/不占设备工序同口径</div>
           </div>
           <div class="actions">
             <el-select v-model="mpsId" placeholder="选择 MPS" style="width: 190px">
               <el-option v-for="m in mpsList" :key="m.id" :label="`${m.code}（${m.period}）`" :value="m.id" />
             </el-select>
             <el-date-picker v-model="startDate" type="date" value-format="YYYY-MM-DD" placeholder="计划起始" style="width: 140px" />
+            <el-select v-model="solver" style="width: 150px">
+              <el-option label="规则版（快）" value="rule" />
+              <el-option label="CP-SAT 优化" value="cpsat" />
+            </el-select>
             <el-button type="primary" :loading="running" @click="run">运行排产</el-button>
             <el-button type="success" :loading="deriving" :disabled="!plan" @click="deriveTransport">派生搬运任务</el-button>
             <el-button @click="loadLatest">刷新</el-button>
@@ -107,6 +111,7 @@ const STEP_LABEL = {
 const mpsList = ref([])
 const mpsId = ref(null)
 const startDate = ref(new Date().toISOString().slice(0, 10))
+const solver = ref('rule')
 const running = ref(false)
 const deriving = ref(false)
 const plan = ref(null)
@@ -131,7 +136,9 @@ async function run() {
   running.value = true
   try {
     const startAt = `${startDate.value}T08:00:00+08:00`
-    const created = await runSchedule({ mps_id: mpsId.value, start_at: startAt })
+    const created = await runSchedule({
+      mps_id: mpsId.value, start_at: startAt, solver: solver.value, time_limit: 10,
+    })
     ElMessage.success(`已生成方案 ${created.code}`)
     await showPlan(created)
   } finally { running.value = false }

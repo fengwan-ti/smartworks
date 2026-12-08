@@ -185,6 +185,43 @@ class DispatchTests(ScheduleFixture):
         self.assertEqual(rough['candidates'][0]['username'], 'op1')
 
 
+class CpsatScheduleTests(ScheduleFixture):
+    """OR-Tools 上位替代的接口测试；没装 ortools 时跳过。"""
+
+    def setUp(self):
+        super().setUp()
+        try:
+            import ortools  # noqa: F401
+        except ImportError:
+            self.skipTest('ortools 未安装，跳过 CP-SAT 测试')
+
+    def test_cpsat_run_and_validate(self):
+        rule = self.client.post(RUN, {'mps_id': self.mps.id}, format='json')
+        self.assertEqual(rule.status_code, 201, rule.data)
+        rule_makespan = rule.data['kpi']['makespan_hours']
+
+        resp = self.client.post(
+            RUN, {'mps_id': self.mps.id, 'solver': 'cpsat', 'time_limit': 5},
+            format='json')
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(resp.data['strategy'], 'cpsat')
+        self.assertEqual(resp.data['kpi']['solver'], 'cpsat')
+        self.assertLessEqual(resp.data['kpi']['makespan_hours'], rule_makespan)
+
+        from apps.planning.models import SchedulePlan
+        from apps.planning.optimization import validate_plan
+
+        plan = SchedulePlan.objects.get(pk=resp.data['id'])
+        self.assertEqual(validate_plan(plan), [])
+
+    def test_invalid_solver_12004(self):
+        resp = self.client.post(
+            RUN, {'mps_id': self.mps.id, 'solver': 'does-not-exist'},
+            format='json')
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.data['code'], 12004)
+
+
 class DashboardTests(ScheduleFixture):
     def test_dashboard_summary(self):
         self.client.post(RUN, {'mps_id': self.mps.id}, format='json')

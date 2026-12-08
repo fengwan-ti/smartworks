@@ -162,7 +162,11 @@ class SchedulePlanViewSet(viewsets.ModelViewSet):
         plan = services.run_schedule(
             mps_id, start_at=start_at, name=request.data.get('name'),
             frozen_until=request.data.get('frozen_until'),
-            changeover_scale=request.data.get('changeover_scale', 1.0))
+            changeover_scale=request.data.get('changeover_scale', 1.0),
+            solver=request.data.get('solver', 'rule'),
+            time_limit=request.data.get('time_limit', 10),
+            std_hours_scale=request.data.get('std_hours_scale', 1.0),
+            demand_scale=request.data.get('demand_scale', 1.0))
         return Response(SchedulePlanSerializer(plan).data, status=201)
 
     @action(detail=True, methods=['get'])

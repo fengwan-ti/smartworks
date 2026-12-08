@@ -32,6 +32,8 @@ class ForecastModel(models.TextChoices):
     SARIMA = 'sarima', 'SARIMA'
     MOVING_AVERAGE = 'moving_average', '移动平均'
     EXP_SMOOTHING = 'exp_smoothing', '指数平滑'
+    SEASONAL_NAIVE = 'seasonal_naive', '季节朴素'
+    ENSEMBLE = 'ensemble', '加权集成'
 
 
 class SalesOrder(models.Model):
