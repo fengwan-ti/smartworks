@@ -1,2 +1,6 @@
 ﻿# 可选：OR-Tools 优化依赖（不装也能用规则版）
 ortools==9.15.6755
+# 可选：设备三态 ML（训练/推理）
+scikit-learn>=1.9
+joblib==1.6.0
+

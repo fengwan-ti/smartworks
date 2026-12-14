@@ -206,3 +206,29 @@ class MultiStopTest(SimpleTestCase):
         seq = ['N001'] + stops
         naive = sum(dist(seq[i], seq[i + 1]) for i in range(len(seq) - 1))
         self.assertLessEqual(res['total_distance'], naive)
+
+class AStarPathTest(SimpleTestCase):
+    """A* 必须与 Dijkstra 得到同样的最短距离（启发式 admissible）。"""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.nodes, cls.edges = load_network()
+
+    def test_astar_matches_dijkstra(self):
+        pairs = [('N001', 'N025'), ('N004', 'N029'), ('N013', 'N017'),
+                 ('N006', 'N026'), ('N015', 'N018')]
+        for start, end in pairs:
+            d = find_shortest_path(self.nodes, self.edges, start, end)
+            a = find_shortest_path(self.nodes, self.edges, start, end,
+                                   algorithm='astar')
+            self.assertEqual(a['distance'], d['distance'],
+                             f'{start}->{end} A* 距离不一致')
+            self.assertEqual(a['path'][0], start)
+            self.assertEqual(a['path'][-1], end)
+            self.assertEqual(a['algorithm'], 'astar')
+
+    def test_unknown_algorithm_rejected(self):
+        with self.assertRaises(ValueError):
+            find_shortest_path(self.nodes, self.edges, 'N001', 'N002',
+                               algorithm='dfs')

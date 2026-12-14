@@ -298,6 +298,7 @@ def plan_gantt(plan):
             'seq': op.seq,
             'step_type': op.step_type,
             'step_label': op.template.name if op.template else op.step_type,
+            'equipment_id': d.equipment_id,
             'equipment': d.equipment.code if d.equipment else '',
             'workstation_code': ws.code if ws else '',
             'agv_load_point': ws.agv_load_point if ws else '',

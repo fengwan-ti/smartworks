@@ -122,7 +122,9 @@ class ShortestPathView(APIView):
         to_code = request.query_params.get('to')
         if not from_code or not to_code:
             raise BizError(10001, '缺少 from 或 to 参数')
-        return Response(services.shortest_path(from_code, to_code))
+        return Response(services.shortest_path(
+            from_code, to_code,
+            algorithm=request.query_params.get('algorithm', 'dijkstra')))
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -376,6 +378,8 @@ class AgvScheduleView(APIView):
             agv_codes=data.get('agv_codes') or None,
             task_codes=data.get('task_codes') or None,
             limit=data['limit'],
+            solver=request.data.get('solver', 'greedy'),
+            time_limit=request.data.get('time_limit', 5),
         )
 
         if data['apply']:
@@ -390,6 +394,8 @@ class AgvScheduleView(APIView):
         result = services.build_schedule(
             agv_codes=request.query_params.getlist('agv_codes') or None,
             limit=int(request.query_params.get('limit') or 50),
+            solver=request.query_params.get('solver', 'greedy'),
+            time_limit=int(request.query_params.get('time_limit') or 5),
         )
         return Response(result)
 

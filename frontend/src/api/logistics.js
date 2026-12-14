@@ -29,9 +29,9 @@ export function networkHealth() {
 }
 
 /** 任意两点最短路：返回 { path: [code...], distance: mm } */
-export function shortestPath(from, to) {
+export function shortestPath(from, to, algorithm = 'dijkstra') {
   return request.get('/logistics/road-network/shortest-path/', {
-    params: { from, to }
+    params: { from, to, algorithm }
   })
 }
 

@@ -243,7 +243,8 @@ def plan_multi_agv(*, agvs, tasks, dist,
                    handling_seconds=DEFAULT_HANDLING_SECONDS,
                    max_iterations=100,
                    battery_reserve=DEFAULT_BATTERY_RESERVE,
-                   full_range_mm=DEFAULT_FULL_RANGE_MM):
+                   full_range_mm=DEFAULT_FULL_RANGE_MM,
+                   solver='greedy', time_limit=5):
     """**任务 2：多机调度。** 多台车、多条任务 -> 谁干哪些、按什么顺序。
 
     两段式（这是本项目的算法骨架，答辩就讲这个）：
@@ -397,7 +398,7 @@ def plan_multi_agv(*, agvs, tasks, dist,
     baseline = _baseline_nearest(agvs=agvs, tasks=ordered, dist=dist,
                                  handling_seconds=handling_seconds)
     total = total_empty + total_loaded
-    return {
+    result = {
         'plans': plans,
         'makespan_s': round(makespan, 1),
         'total_empty_mm': total_empty,
@@ -413,6 +414,27 @@ def plan_multi_agv(*, agvs, tasks, dist,
         } if baseline else None,
         'unassigned': unassigned,
     }
+
+    # 上位替代：CP-SAT 分配 + 2-opt；只在比贪心更好时采用，避免退化
+    if solver == 'cpsat':
+        from .agv_optimization import optimize_assignment
+        alt = optimize_assignment(
+            agvs=agvs, tasks=ordered, dist=dist,
+            handling_seconds=handling_seconds,
+            battery_reserve=battery_reserve, full_range_mm=full_range_mm,
+            time_limit=time_limit,
+        )
+        if alt is not None:
+            old_key = (result['makespan_s'], result['total_empty_mm'])
+            new_key = (alt['makespan_s'], alt['total_empty_mm'])
+            if new_key < old_key:
+                alt['greedy_reference'] = {
+                    'makespan_s': result['makespan_s'],
+                    'total_empty_mm': result['total_empty_mm'],
+                    'algorithm': result['algorithm'],
+                }
+                return alt
+    return result
 
 
 def _ratio(before, after):

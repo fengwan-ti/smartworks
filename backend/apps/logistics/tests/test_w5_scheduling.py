@@ -255,6 +255,17 @@ def test_build_schedule_reads_pending_tasks(agvs, tasks):
     assert result['plan_code'].startswith('SP-')
 
 
+def test_build_schedule_cpsat_no_worse_than_greedy(agvs, tasks):
+    pytest.importorskip('ortools')
+    greedy = services.build_schedule()
+    alt = services.build_schedule(solver='cpsat', time_limit=5)
+    assert alt['task_count'] == 4
+    assert alt['makespan_s'] > 0
+    if alt['algorithm'] == 'cpsat_route':
+        assert alt['makespan_s'] <= greedy['makespan_s']
+        assert alt['total_empty_mm'] <= greedy['total_empty_mm'] or alt['makespan_s'] < greedy['makespan_s']
+
+
 def test_schedule_preview_saves_draft(client, agvs, tasks):
     response = client.post('/api/v1/logistics/agv-schedule/', {'limit': 10}, format='json')
     assert response.status_code == 200

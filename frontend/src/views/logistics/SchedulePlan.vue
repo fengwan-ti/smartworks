@@ -88,6 +88,11 @@
 
         <el-input-number v-model="limit" :min="1" :max="200" :step="5" style="width: 130px" />
 
+        <el-select v-model="solver" style="width: 150px">
+          <el-option label="贪心+relocate" value="greedy" />
+          <el-option label="CP-SAT 分配+排序" value="cpsat" />
+        </el-select>
+
         <el-button type="primary" :loading="computing" @click="onCompute(false)">算一套方案</el-button>
         <el-button type="success" :loading="applying" :disabled="!hasPlan" @click="onCompute(true)">
           算并下发
@@ -251,6 +256,7 @@ const loadingHistory = computed(() => historyLoading.value)
 const selectedAgvs = ref([])
 const selectedTasks = ref([])
 const limit = ref(50)
+const solver = ref('cpsat')
 const agvOptions = ref([])
 const taskOptions = ref([])
 
@@ -309,7 +315,9 @@ async function onCompute(apply) {
       apply,
       limit: limit.value,
       agv_codes: selectedAgvs.value,
-      task_codes: selectedTasks.value
+      task_codes: selectedTasks.value,
+      solver: solver.value,
+      time_limit: 10
     }
     const data = await buildSchedule(payload)
     if (apply) {

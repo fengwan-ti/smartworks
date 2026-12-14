@@ -869,6 +869,18 @@ def monitor_overview():
                  'recorded_at': reading.recorded_at.strftime('%Y-%m-%dT%H:%M:%S')}
                 if reading else None
             )
+        ml_prediction = None
+        if all(latest.get(ch) for ch in ('vibration', 'temperature', 'current', 'speed')):
+            try:
+                from .ml_monitor import predict_state
+                ml_prediction = predict_state(
+                    vibration=latest['vibration']['value'],
+                    temperature=latest['temperature']['value'],
+                    current=latest['current']['value'],
+                    speed=latest['speed']['value'],
+                )
+            except Exception:  # noqa: BLE001 - 模型不可用时看板仍可用
+                ml_prediction = None
         equipments.append({
             'equipment_id': equipment.id,
             'code': equipment.code,
@@ -878,6 +890,7 @@ def monitor_overview():
             'workstation': equipment.workstation.name if equipment.workstation else '',
             'oee_excluded': equipment.oee_excluded,
             'latest': latest,
+            'ml_prediction': ml_prediction,
             'open_alarms': equipment.alarms.filter(
                 status__in=[AlarmStatus.OPEN, AlarmStatus.ACKED]).count(),
             'readings_total': equipment.sensor_readings.count(),

@@ -8,6 +8,7 @@
     boxes:        [{x1, y1, x2, y2, area}]
     marked_image: 画框后的 BGR 图
 """
+import os
 import time
 
 import cv2
@@ -18,6 +19,20 @@ from .preprocess import chain_main, contour_boxes, largest_contour_area
 def detect_defect(image_bgr, params=None):
     t0 = time.perf_counter()
     p = dict(params or {})
+
+    # 可选上位替代：ONNX 检测模型；没配模型/依赖时回退传统 CV
+    if (p.get('backend') or os.environ.get('VISION_BACKEND', '')) == 'onnx':
+        from .backend import detect_onnx
+        dl = detect_onnx(image_bgr, p)
+        if dl is not None:
+            marked = image_bgr.copy()
+            color = (0, 0, 255) if dl['result_label'] == 'defect' else (0, 255, 0)
+            for b in dl['boxes']:
+                cv2.rectangle(marked, (int(b['x1']), int(b['y1'])),
+                              (int(b['x2']), int(b['y2'])), color, 2)
+            dl['marked_image'] = marked
+            dl['process_ms'] = round((time.perf_counter() - t0) * 1000, 3)
+            return dl
 
     mask = chain_main(image_bgr, params)
     area = largest_contour_area(mask)
@@ -52,5 +67,6 @@ def detect_defect(image_bgr, params=None):
         "confidence": round(confidence, 4),
         "boxes": boxes,
         "marked_image": marked,
+        "backend": "traditional",
         "process_ms": round((time.perf_counter() - t0) * 1000, 3),
     }

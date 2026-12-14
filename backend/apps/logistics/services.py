@@ -164,20 +164,24 @@ def distance_between(from_code, to_code):
     return payload['matrix'][codes.index(from_code)][codes.index(to_code)]
 
 
-def shortest_path(from_code, to_code):
+def shortest_path(from_code, to_code, algorithm='dijkstra'):
     """一条最短路径的节点序列。
 
-    [注意] 这是**自检与演示**用；正式的路径规划接口是 A 的 /logistics/agv-paths/plan/。
-    D 用它验证「距离矩阵与路径一致」（同一份 graph.py，必然一致，是个便宜的自检）。
+    algorithm='dijkstra' 默认精确解；'astar' 用坐标启发式，结果仍精确，
+    但扩展节点数更少，适合路网变大后的对比实验。
     """
     nodes, edges = load_graph()
     try:
-        result = path_planner.find_shortest_path(nodes, edges, from_code, to_code)
+        result = path_planner.find_shortest_path(
+            nodes, edges, from_code, to_code, algorithm=algorithm)
     except NodeNotFound as exc:
         raise BizError(14502, f'节点不存在：{exc.code}')
     except UnreachableError:
         raise BizError(14602, f'{from_code} 到 {to_code} 不连通')
-    return {'path': result['path'], 'distance': result['distance']}
+    except ValueError as exc:
+        raise BizError(12004, str(exc)) from exc
+    return {'path': result['path'], 'distance': result['distance'],
+            'algorithm': result['algorithm']}
 
 
 def network_health():
@@ -971,7 +975,8 @@ def _schedulable_agvs(agv_codes=None):
     return [agv for agv in qs if agv.current_node_id]
 
 
-def build_schedule(*, agv_codes=None, limit=50, task_codes=None):
+def build_schedule(*, agv_codes=None, limit=50, task_codes=None,
+                   solver='greedy', time_limit=5):
     """算一套调度方案（**只算不下发**）。
 
     返回的 kpi 里同时带基线与优化方案的指标 -- 页面上一左一右两个数字，
@@ -1015,6 +1020,7 @@ def build_schedule(*, agv_codes=None, limit=50, task_codes=None):
     result = scheduling.plan_multi_agv(
         agvs=agv_payload, tasks=task_payload, dist=dist,
         full_range_mm=AGV_FULL_RANGE_MM, battery_reserve=AGV_BATTERY_RESERVE,
+        solver=solver, time_limit=time_limit,
     )
 
     # 把任务的可读信息补回去（算法只认 code，页面要显示"从哪到哪、多少件"）
