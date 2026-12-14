@@ -20,15 +20,23 @@
 import io
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 
 sys.stdout.reconfigure(encoding='utf-8')
 
-NODE = (r'C:\Users\Lenovo\AppData\Local\Programs\DeepSeek Harness\resources'
-        r'\runtime\primary-runtime\dependencies\node\bin\node.exe')
-ROOT = r'C:\Users\Lenovo\Desktop\制造系统软件开发\SmartWorks\frontend\src'
+# 2026-12-14：原来两个路径写死在 A 的机器上（C:\Users\Lenovo\...），
+# 换台机器跑会 os.walk 出 0 个文件、照样 0 错误退出（假绿）。
+# 现在 ROOT 按脚本位置推、NODE 先查 PATH，找不到再报明确错误。
+ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                    'frontend', 'src')
+NODE = shutil.which('node') or shutil.which('node.exe')
+if not NODE:
+    raise SystemExit('  [错误] 找不到 node，请先装 Node.js（18+）并加入 PATH')
+if not os.path.isdir(ROOT):
+    raise SystemExit('  [错误] 前端目录不存在：%s' % ROOT)
 
 
 def _fix_alias(names):

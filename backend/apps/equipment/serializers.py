@@ -7,9 +7,11 @@ from apps.equipment.models import (
     Alarm,
     Equipment,
     EquipmentCapability,
+    EquipmentStatusLog,
     InspectionPlan,
     InspectionRecord,
     MaintenanceOrder,
+    OeeRecord,
     SensorReading,
 )
 
@@ -292,3 +294,102 @@ class AlarmScanSerializer(serializers.Serializer):
     equipment_code = serializers.CharField(required=False, allow_blank=True, default='')
     dedupe_minutes = serializers.IntegerField(required=False, default=60, min_value=0)
     auto_ticket_for_critical = serializers.BooleanField(required=False, default=True)
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# W7：运行状态流水 / OEE
+# ══════════════════════════════════════════════════════════════════════════
+
+class EquipmentStatusLogSerializer(serializers.ModelSerializer):
+    equipment_code = serializers.CharField(source='equipment.code', read_only=True)
+    equipment_name = serializers.CharField(source='equipment.name', read_only=True)
+    run_status_label = serializers.CharField(
+        source='get_run_status_display', read_only=True)
+    stop_reason_label = serializers.CharField(
+        source='get_stop_reason_display', read_only=True)
+    is_open = serializers.SerializerMethodField()
+
+    class Meta:
+        model = EquipmentStatusLog
+        fields = (
+            'id', 'equipment', 'equipment_code', 'equipment_name',
+            'run_status', 'run_status_label', 'stop_reason', 'stop_reason_label',
+            'started_at', 'ended_at', 'duration_minutes', 'is_open',
+            'source', 'alarm', 'remark', 'created_at',
+        )
+
+    def get_is_open(self, obj):
+        return obj.ended_at is None
+
+
+class StatusLogCreateSerializer(serializers.Serializer):
+    """上报一段运行状态。**走 switch_status**，会自动把上一段按同一时刻关掉，
+    保证时间轴首尾相接、不留空隙。"""
+    equipment = serializers.IntegerField()
+    run_status = serializers.ChoiceField(
+        choices=EquipmentStatusLog._meta.get_field('run_status').choices)
+    stop_reason = serializers.ChoiceField(
+        choices=EquipmentStatusLog._meta.get_field('stop_reason').choices,
+        required=False, allow_blank=True, default='')
+    started_at = serializers.DateTimeField(required=False, allow_null=True, default=None)
+    source = serializers.CharField(required=False, allow_blank=True, default='manual')
+    alarm = serializers.IntegerField(required=False, allow_null=True, default=None)
+    remark = serializers.CharField(required=False, allow_blank=True, default='')
+
+
+class OeeRecordSerializer(serializers.ModelSerializer):
+    equipment_code = serializers.CharField(source='equipment.code', read_only=True)
+    equipment_name = serializers.CharField(source='equipment.name', read_only=True)
+    qty_source_label = serializers.SerializerMethodField()
+    performance_over_1 = serializers.SerializerMethodField()
+    warnings = serializers.SerializerMethodField()
+
+    class Meta:
+        model = OeeRecord
+        fields = (
+            'id', 'equipment', 'equipment_code', 'equipment_name', 'stat_date',
+            'planned_minutes', 'run_minutes', 'setup_minutes', 'down_minutes',
+            'idle_minutes', 'output_qty', 'good_qty', 'ideal_capacity_per_hour',
+            'availability', 'performance', 'quality', 'oee',
+            'qty_source', 'qty_source_label', 'performance_over_1', 'warnings',
+            'created_at',
+        )
+
+    QTY_SOURCE_LABELS = {
+        'MEASURED_BY_OPERATION': '实测（报工→工序设备）',
+        'ALLOCATED_BY_STEP_TYPE': '近似（按工序类型分摊）',
+        'MIXED_MEASURED_AND_ALLOCATED': '实测 + 近似（部分补摊）',
+        'NO_REPORT': '无报工',
+        'NO_OUTPUT': '无产出',
+        'NO_CAPABILITY': '无能力配置',
+        'MANUAL': '手工录入',
+        'DEMO_SEED': '演示数据（种子）',
+    }
+
+    def get_qty_source_label(self, obj):
+        return self.QTY_SOURCE_LABELS.get(obj.qty_source, obj.qty_source or '—')
+
+    def get_performance_over_1(self, obj):
+        """P>1：产能定额填低了，属数据错误。这里不截断，只标记，让页面把它顶出来。"""
+        return float(obj.performance or 0) > 1.0001
+
+    def get_warnings(self, obj):
+        from apps.equipment.services import compute_oee
+
+        return compute_oee(
+            run_minutes=obj.run_minutes,
+            setup_minutes=obj.setup_minutes,
+            down_minutes=obj.down_minutes,
+            idle_minutes=obj.idle_minutes,
+            output_qty=obj.output_qty,
+            good_qty=obj.good_qty,
+            ideal_capacity_per_hour=obj.ideal_capacity_per_hour,
+        )['warnings']
+
+
+class OeeComputeSerializer(serializers.Serializer):
+    """触发一次 OEE 计算。日期缺省为今天；设备缺省为全部启用设备。"""
+    stat_date = serializers.DateField(required=False, allow_null=True, default=None)
+    equipment_ids = serializers.ListField(
+        child=serializers.IntegerField(), required=False, default=list)
+    include_excluded = serializers.BooleanField(required=False, default=False)

@@ -83,6 +83,11 @@ export function changeTaskStatus(id, data) {
   return request.post(`/logistics/transport-tasks/${id}/status/`, data)
 }
 
+/** 把待派车任务一次性派完（按优先级）。返回每条的结果，含失败原因。 */
+export function assignPendingTasks(data = {}) {
+  return request.post('/logistics/transport-tasks/assign-pending/', data)
+}
+
 // ── W5 调度 ────────────────────────────────────────────
 /** 算一套方案。POST 会留一条 draft 记录；apply=true 才真派车。 */
 export function buildSchedule(data = {}) {
@@ -95,4 +100,9 @@ export function previewSchedule(params = {}) {
 
 export function fetchSchedulePlans(params) {
   return request.get('/logistics/schedule-plans/', { params })
+}
+
+/** 单条方案详情（含每台车的序列）。打开调度页时用来直接带出最近一次方案。 */
+export function fetchSchedulePlan(id) {
+  return request.get(`/logistics/schedule-plans/${id}/`)
 }

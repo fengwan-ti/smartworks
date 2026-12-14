@@ -405,3 +405,23 @@ def test_plan_window_persisted(network, lathe):
     })
     assert task.plan_start is not None
     assert RoadEdge.objects.count() == 3
+
+
+# ── D-5：地图动画要的装卸停留秒数，由后端单一口径下发 ──────────────────────
+
+def test_task_api_exposes_handling_seconds(client, network, lathe):
+    """地图动画要按「里程 ÷ 车速 + 每趟装卸停留」回放，秒数必须来自调度同一个常量。
+
+    前端另写 120 的话，一旦调度改了，动画的 ETA 和方案的 makespan 就对不上，
+    现场看着像"动画算错了"。
+    """
+    from apps.logistics.scheduling import DEFAULT_HANDLING_SECONDS
+
+    services.derive_from_outbound({
+        'outbound_code': 'LL-HS-1', 'to_node': 'N003', 'qty': 10,
+    })
+    r = client.get('/api/v1/logistics/transport-tasks/?page_size=10')
+    assert r.status_code == 200
+    rows = r.json()['data']['results']
+    assert rows
+    assert rows[0]['handling_seconds'] == DEFAULT_HANDLING_SECONDS

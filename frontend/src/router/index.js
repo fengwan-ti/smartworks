@@ -274,6 +274,14 @@ const routes = [
         component: () => import('@/views/logistics/SchedulePlan.vue'),
         meta: { title: '调度工作台' }
       },
+      // ---- 角色 D：AGV 地图动画（W6）----
+      {
+        path: 'logistics/agv-map',
+        name: 'logistics-agv-map',
+        component: () => import('@/views/logistics/AgvMap.vue'),
+        meta: { title: 'AGV 地图' }
+      },
+
       // ---- 2026-11-30 补齐的 8 个页面（原本是占位）----
       {
         path: 'masterdata/materials',
@@ -294,9 +302,11 @@ const routes = [
         meta: { title: '设备台账' }
       },
       {
+        // 2026-12-14 定版：OEE 用 D 的完整版（A 的 OeeBoard.vue 两率版下线，不再挂号）
+        // 注意：这条路由只保留一份，重复注册同名 'equipment-oee' 会被 Vue Router 丢掉后者
         path: 'equipment/oee',
         name: 'equipment-oee',
-        component: () => import('@/views/equipment/OeeBoard.vue'),
+        component: () => import('@/views/equipment/OeeAnalysis.vue'),
         meta: { title: 'OEE 分析' }
       },
       {
@@ -308,13 +318,15 @@ const routes = [
       {
         path: 'logistics/tasks',
         name: 'logistics-tasks',
-        component: () => import('@/views/logistics/TaskList.vue'),
+        // 2026-12-14：D 版（看板 + 一键派工 + 任务详情）胜出；main 的 TaskList.vue 保留未挂号
+        component: () => import('@/views/logistics/TransportTaskList.vue'),
         meta: { title: '搬运任务' }
       },
       {
         path: 'inventory/finished-in',
         name: 'inventory-finished-in',
-        component: () => import('@/views/inventory/FinishedInboundList.vue'),
+        // 2026-12-14：D 版含入库单 + 发货单两个签；main 的 FinishedInboundList.vue 只有入库，保留未挂号
+        component: () => import('@/views/inventory/FinishedInbound.vue'),
         meta: { title: '成品入库' }
       },
       {
