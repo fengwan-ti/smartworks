@@ -23,7 +23,6 @@ from apps.inventory.models_warehouse import (
     OutboundItem,
     OutboundOrder,
     StockTaking,
-    StockTakingItem,
     StockTransaction,
     Warehouse,
 )

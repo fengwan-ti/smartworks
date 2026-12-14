@@ -9,7 +9,6 @@ from decimal import Decimal
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
-from apps.core.exceptions import BizError
 from apps.inventory import services as inv
 from apps.inventory.models_warehouse import (
     Batch,
@@ -26,7 +25,6 @@ from apps.quality.models import (
     Standard,
     StandardItem,
 )
-from apps.quality import services as qc
 
 
 class Command(BaseCommand):
@@ -109,7 +107,6 @@ class Command(BaseCommand):
                 tool='千分尺', method='GB/T 3177')
         insp = Inspection.objects.filter(code='JY-DEMO-001').first()
         if insp is None:
-            plan = qc.sampling_plan(50, aql=2.5)
             insp = Inspection.objects.create(
                 code='JY-DEMO-001', standard=std, product=p1, qty=50,
                 status='passed', inspector=user,

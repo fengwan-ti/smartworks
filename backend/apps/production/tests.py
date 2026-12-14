@@ -11,9 +11,9 @@ from django.contrib.auth import get_user_model
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
-from apps.masterdata.models import Material, Product
 from apps.inventory.models_warehouse import Batch, Warehouse
-from apps.production.models import Anomaly, WorkReport
+from apps.masterdata.models import Material, Product
+from apps.production.models import WorkReport
 
 
 def auth_client(user):

@@ -14,7 +14,6 @@ from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 
 from algorithms.vision.defect import detect_defect
-from algorithms.vision.preprocess import DEFAULT_PARAMS
 from algorithms.vision.recognize import recognize_parts
 from apps.core.exceptions import BizError
 from apps.core.pagination import StandardPagination

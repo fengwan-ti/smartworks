@@ -7,16 +7,14 @@
 import io
 from decimal import Decimal
 
+import cv2
+import numpy as np
 from django.contrib.auth import get_user_model
 from rest_framework.test import APIClient, APITestCase
 
-import cv2
-import numpy as np
-
-from apps.masterdata.models import Material, Product
+from apps.masterdata.models import Material
 from apps.quality.models import (
     AlgorithmParam,
-    DefectCode,
     Inspection,
     Measurement,
     Standard,
@@ -43,7 +41,7 @@ class StandardTests(APITestCase):
         }, format='json')
         self.assertEqual(resp.status_code, 201, resp.content)
         std_id = resp.json()['data']['id']
-        resp = self.client.post(f'/api/v1/quality/standard-items/',
+        resp = self.client.post('/api/v1/quality/standard-items/',
                                 {'standard': std_id, 'seq': 1,
                                  'item_name': '直径', 'nominal': '50.000',
                                  'upper_limit': '0.050', 'lower_limit': '-0.050'},
@@ -210,8 +208,8 @@ class AlgorithmParamTests(APITestCase):
         self.client = auth_client(self.user)
 
     def test_fallback_without_db_row(self):
-        from apps.quality.services import get_algorithm_params
         from algorithms.vision.preprocess import DEFAULT_PARAMS
+        from apps.quality.services import get_algorithm_params
         self.assertEqual(get_algorithm_params('T4_SURFACE_DEFECT'),
                          dict(DEFAULT_PARAMS))
 

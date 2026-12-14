@@ -6,7 +6,6 @@ B 就位后统一切外键（已在交付说明中登记为待办）。
 """
 from django.conf import settings
 from django.db import models
-from django.utils import timezone
 
 
 class WorkReport(models.Model):

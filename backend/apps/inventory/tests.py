@@ -7,18 +7,15 @@
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
-from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient, APITestCase
 
-from apps.masterdata.models import Material, Supplier
 from apps.inventory.models_warehouse import (
     Batch,
-    InboundOrder,
     Location,
-    OutboundOrder,
     StockTransaction,
     Warehouse,
 )
+from apps.masterdata.models import Material, Supplier
 
 
 def auth_client(user):
@@ -214,8 +211,8 @@ class MaterialAvailableTests(InventoryBase):
 
     def test_available_after_issue(self):
         self.confirm_inbound(qty='100.000')
-        from apps.inventory.services import write_stock_transaction
         from apps.inventory.models_warehouse import Batch
+        from apps.inventory.services import write_stock_transaction
         batch = Batch.objects.get(batch_no='B20261101')
         write_stock_transaction(batch, 'issue', 40)
         resp = self.client.get('/api/v1/inventory/stock/available/',
@@ -244,8 +241,8 @@ class DashboardAggTests(InventoryBase):
 
     def _inbound_and_issue(self, qty='100.000', issue=40):
         self.confirm_inbound(qty=qty)
-        from apps.inventory.services import write_stock_transaction
         from apps.inventory.models_warehouse import Batch
+        from apps.inventory.services import write_stock_transaction
         batch = Batch.objects.get(batch_no='B20261101')
         write_stock_transaction(batch, 'issue', issue)
 
@@ -286,8 +283,8 @@ class DashboardAggTests(InventoryBase):
     def test_shortage_reports_negative_balance(self):
         # 账面异常：可用量为负也要报（safety 默认 0）
         self.confirm_inbound(qty='100.000')
-        from apps.inventory.services import write_stock_transaction
         from apps.inventory.models_warehouse import Batch
+        from apps.inventory.services import write_stock_transaction
         batch = Batch.objects.get(batch_no='B20261101')
         write_stock_transaction(batch, 'adjust', -120)
         resp = self.client.get('/api/v1/inventory/stock/shortage/')

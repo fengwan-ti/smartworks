@@ -67,8 +67,7 @@ def chain_main(image_bgr, params=None):
 
 
 def chain_baseline(image_bgr, params=None):
-    """基线链：灰度 → 纯 Canny，无增强无形态学"""
-    p = _params(params)
+    """基线链：灰度 → 纯 Canny，无增强无形态学（固定阈值，忽略 params）。"""
     return canny(to_gray(image_bgr), 100, 200)
 
 

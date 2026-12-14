@@ -15,7 +15,7 @@ from django.utils.dateparse import parse_datetime
 
 from apps.core.exceptions import BizError
 from apps.production.errors import E
-from apps.production.models import Anomaly, TraceRecord, WorkReport
+from apps.production.models import TraceRecord, WorkReport
 
 
 def _gen_code(prefix, model):
@@ -219,7 +219,6 @@ def traceability_reverse(batch_no):
 
 def traceability_forward(material_batch_no):
     """契约 95：正向追溯。原料批次 -> 领料单 -> 报工 -> 成品批次。"""
-    from apps.inventory.models_warehouse import OutboundOrder
     batch = _find_batch(material_batch_no)
     if batch is None:
         raise BizError(E.REPORT_NOT_FOUND, f'批次 {material_batch_no} 不存在')

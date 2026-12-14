@@ -24,7 +24,6 @@ from .models_warehouse import (
     Location,
     OutboundOrder,
     StockTaking,
-    StockTakingItem,
     StockTransaction,
     Warehouse,
 )
