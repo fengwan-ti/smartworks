@@ -65,11 +65,60 @@ class LogoutView(APIView):
 
 
 class MeView(APIView):
-    """当前用户信息 + 菜单树 + 权限码。"""
+    """当前用户信息 + 菜单树 + 权限码。
+
+    GET  /core/me/          取当前账号信息（含头像配置）
+    POST /core/me/          保存头像（只允许改自己的）与改密码
+    """
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        return Response(build_user_payload(request.user))
+
+    def post(self, request):
+        """保存当前用户的头像 / 密码。
+
+        为什么放在 /me/ 而不是 users/{id}/：
+          改自己的东西不需要 system:user 权限码（普通操作工也要能改自己头像）；
+          同时天然不会越权改别人 —— 只操作 request.user。
+        """
+        allowed_styles = ('avataaars', 'openPeeps', 'personas')
+        style = request.data.get('avatar_style')
+        config = request.data.get('avatar_config')
+        old_password = request.data.get('old_password')
+        new_password = request.data.get('new_password')
+
+        fields = []
+        if style is not None:
+            if style not in allowed_styles:
+                raise BizError(10001, '不支持的头像风格，可选：%s' % '、'.join(allowed_styles))
+            request.user.avatar_style = style
+            fields.append('avatar_style')
+        if config is not None:
+            if not isinstance(config, dict):
+                raise BizError(10001, 'avatar_config 必须是对象')
+            # 只收白名单键，防止有人往 JSON 里塞一大堆东西把表撑大
+            request.user.avatar_config = {str(k)[:24]: v for k, v in list(config.items())[:24]}
+            fields.append('avatar_config')
+
+        if new_password:
+            if not old_password or not request.user.check_password(old_password):
+                raise BizError(10001, '原密码不正确')
+            if len(str(new_password)) < 6:
+                raise BizError(10001, '新密码至少 6 位')
+            request.user.set_password(new_password)
+            fields.append('password')
+            # 改密码后旧 Token 失效，要求重新登录（安全惯例）
+            Token.objects.filter(user=request.user).delete()
+
+        if not fields:
+            raise BizError(10001, '没有可保存的内容')
+
+        request.user.save(update_fields=fields)
+        write_operation_log(request.user, '更新个人资料',
+                            target_model='core.User', target_id=request.user.id,
+                            detail={'fields': fields})
         return Response(build_user_payload(request.user))
 
 

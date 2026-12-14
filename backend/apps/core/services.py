@@ -74,6 +74,9 @@ def build_user_payload(user):
             'position': user.position.name if user.position else '',
             'is_superuser': user.is_superuser,
             'roles': [{'code': r.code, 'name': r.name} for r in user.roles.all()],
+            # 头像：风格 + 配置。前端拿着这两个值本地渲染 SVG，后端不存图片。
+            'avatar_style': user.avatar_style or 'avataaars',
+            'avatar_config': user.avatar_config or {},
         },
         'menus': menus,
         'permissions': permission_codes,
