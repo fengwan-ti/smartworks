@@ -1,0 +1,166 @@
+========================================================
+D（设备与物流调度）交接单 · W6 + W7
+========================================================
+交付人：杨雨洁（角色 D）
+日期：2026-12-14
+覆盖周次：W6（11-23~11-29）、W7（11-30~12-06）
+分支：dw3
+最新 commit：d0b3cf7（docs(role-d-w7): W6/W7 交付文档归档进仓库）
+代码相关提交：9f66a89（W7 主体）、6689bce（W6 地图页）、453df36（OEE 空数据回退）、d0b3cf7（文档归档）
+推送状态：已推送，origin/dw3 = d0b3cf7（SSH 校验通过）
+
+一句话结论：W6 全部完成；W7 代码与文档全部完成，唯一没做的是「跨模块主干联调」，
+它不在 D 的代码范围内（要 A 排时间 + C 的开工回写就绪）。
+
+--------------------------------------------------------
+一、交接单（每条一行，证据列均为 commit / 文件+函数 / 命令 / URL）
+--------------------------------------------------------
+| # | 做了什么 | 证据（commit/文件/命令/URL） | 可演示? | 遗留问题 |
+|---|---------|------------------------------|--------|---------|
+| 1 | 设备运行状态流水：run/setup/down/idle/off 五态，切换自动首尾相接，跨天按交集切分 | `9f66a89`；`apps/equipment/models.py::EquipmentStatusLog`；`services.py::open_status_log / switch_status / status_minutes_in_day` | 是 | setup 段靠人点状态，设备无信号上报 |
+| 2 | OEE 三率纯函数：A=run/planned、P=产量/(run/60×理想产能)、Q=良品/产量，OEE=A×P×Q | `9f66a89`；`services.py::compute_oee` | 是 | 无 |
+| 3 | 三条口径决定：off 不计计划时间；planned=0 返回 0 而非 100%；P>1 只告警不截断 | `9f66a89`；`services.py::compute_oee`；测试 `test_w7_oee.py::test_no_plan_is_zero` | 是 | 无 |
+| 4 | OEE 日快照表，按 (equipment, stat_date) 唯一，重算幂等 | `9f66a89`；`models.py::OeeRecord`；`services.py::build_oee_record` | 是 | 产量为近似归集（见 Q4-2） |
+| 5 | OEE 汇总：按计划分钟加权，支持多天、单设备、是否含排除项 | `9f66a89`；`services.py::oee_summary`；`GET /api/v1/equipment/oee/summary/` | 是 | 无 |
+| 6 | 产量归集：按工序类型桥接，同工序多设备按运行分钟分摊 | `9f66a89`；`services.py::allocate_day_output` | 是 | 近似值，B 已确认可按 operation.equipment_id 改实测，等主线合并 |
+| 7 | 刀具累计工时：只累计 run 段，起点取 last_tool_change_at | `9f66a89`；`services.py::tool_running_hours` | 是 | 寿命值是估算，无刀具台账 |
+| 8 | 换刀闭环：超寿命幂等开预防性工单 → 完工回填 last_tool_change_at → 累计归零 | `9f66a89`；`services.py::check_tool_life`；`finish_maintenance` 内回填 | 是 | 无 |
+| 9 | 8 条新接口（状态流水 3、OEE 3、刀具 2） | `9f66a89`；`apps/equipment/urls.py`；`views.py::EquipmentStatusLogViewSet / OeeRecordViewSet / OeeSummaryView / tool_life / tool_life_scan` | 是 | 未压测，未做并发用例 |
+| 10 | OEE 分析页（占位页换真实页）：日期筛选、三率 KPI、对比柱图、单日环形图、多日堆叠、明细表、重算 | `453df36`；`frontend/src/views/equipment/OeeAnalysis.vue::load / fallbackToLatestDate / renderRankChart / renderTimeChart`；`/#/equipment/oee` | 是 | 前端无 e2e，靠无头截图验 |
+| 11 | OEE 页空数据自动回退：当天是 0 分钟空壳时落到最近有数据的一天 | `453df36`；`OeeAnalysis.vue::fallbackToLatestDate` | 是 | 只在首次进入/刷新回退，手选日期不回退 |
+| 12 | AGV 地图动画（W6）：路网回放，空驶灰虚线/载货彩线，1/2/5/10 倍速，进度条可拖 | `6689bce`；`frontend/src/views/logistics/AgvMap.vue::shortest / pointAt / frames`；`/#/logistics/agv-map` | 是 | 时间=计划里程÷台账车速，不含装卸停留 |
+| 13 | 演示数据命令：7 天 × 7 台 OEE + 状态流水 | `python manage.py seed_w7_oee --days 7 --reset --seed 20261214` | 是 | 只覆盖 7 台计入设备 |
+| 14 | 刀具扫描命令：初始化寿命 / 只看不开单 / 复位 | `python manage.py check_tool_life --init --dry-run` | 是 | 同上 |
+| 15 | 20 条 W7 单测，全仓 244 条通过 | `pytest apps/equipment/tests/test_w7_oee.py -q` → 20 passed；`pytest -q` → 244 passed | 是 | 无并发/无前端用例 |
+| 16 | 软件测试报告正式 docx（17 表 / 41 标题） | `docs/role-d-w7/软件测试报告-SmartWorks-v1.0.docx` | 是 | 9.1 节如实写明主干未联调 |
+| 17 | 三份课程文档 D 章节（详设 / 用户手册 / 大报告） | `d0b3cf7`；`docs/role-d-w7/03-* / 04-* / 05-*` | 是 | 未并入总稿，等 A 的章号 |
+| 18 | 6 个新错误码登记（避让已占用号段） | `9f66a89`；`docs/error-codes.md` 84–89 行 | 否 | 需 A 同步进契约 |
+| 19 | 新增菜单 logistics_agv_map（排序 45） | `6689bce`；`core/management/commands/init_core.py:80`；`equipment/management/commands/seed_d_menus.py:29` | 是 | ⚠️ 可能与 A 的重复 |
+
+--------------------------------------------------------
+二、Q1：本周新增/修改的表（含用途：专业说明 + 大白话）
+--------------------------------------------------------
+
+【新建 2 张】
+
+1) eq_equipment_status_log —— 设备运行状态流水表
+   专业：以「时间段」为粒度记录单台设备在某段时间内的运行状态与停机原因，
+        字段含 run_status、stop_reason、started_at、ended_at、duration_minutes、source、alarm(FK)；
+        对 (equipment) 建部分唯一约束 uk_statuslog_open_per_eq（condition: ended_at IS NULL），
+        保证同一设备同一时刻只有一段未结束，切换状态时先关旧段再开新段。
+   大白话：设备从早到晚每一分钟在干什么，都记成一条条「从几点到几点、在跑还是在停、为什么停」，
+        并且保证不会出现「两段同时在跑」这种自相矛盾的记录。
+   迁移：0005_equipmentstatuslog_oeerecord.py
+
+2) eq_oee_record —— OEE 日快照表
+   专业：按 (equipment, stat_date) 落一份日粒度 OEE 快照，字段含 planned/run/setup/down/idle_minutes、
+        output_qty、good_qty、ideal_capacity_per_hour、availability、performance、quality、oee；
+        唯一约束 uk_oee_eq_date 保证重算幂等（同一天重跑覆盖，不会翻倍）。
+   大白话：每台设备每天的「成绩单」，算完就存一张，第二天不用重算；重算也是覆盖，不会越算越多。
+   迁移：0005_equipmentstatuslog_oeerecord.py
+
+【改表 2 张】
+
+3) eq_equipment（设备台账）—— 加 2 个字段
+   tool_life_hours（刀具额定寿命，小时）：这台设备的刀具设计能用多少小时。
+   last_tool_change_at（上次换刀时间）：换完刀从这里重新开始计时。
+   专业：为刀具寿命闭环提供基准与计时起点；tool_running_hours 以 last_tool_change_at 为 since 默认值。
+   大白话：给设备记「刀能用多久」和「上次换刀是哪天」，这样系统才知道什么时候该提醒换刀。
+   迁移：0006_equipment_last_tool_change_at_and_more.py
+
+4) eq_maintenance_order（维修工单）—— 加 1 个字段
+   is_tool_change（是否换刀工单）：布尔，区分「修故障」和「按寿命换刀」。
+   专业：换刀单完工时由 finish_maintenance 回填 last_tool_change_at，形成闭环；
+        与故障维修共用工单状态机 created→assigned→repairing→done，不新开一套流程。
+   大白话：维修单上加个勾，标明这张是「换刀」不是「修坏」，换完自动把计时器归零。
+   迁移：0006_equipment_last_tool_change_at_and_more.py
+
+--------------------------------------------------------
+三、Q2：本周新增的接口（方法 + 路径 + 错误码）
+--------------------------------------------------------
+前缀统一为 /api/v1/equipment/
+
+| 方法 | 路径 | 用途 | 错误码 |
+|------|------|------|--------|
+| GET    | /status-logs/                 | 状态流水列表（按设备/日期/状态筛） | 14314 设备不存在 |
+| POST   | /status-logs/                 | 开一段新状态（自动关上一段）     | 14311 未知运行状态；14312 未知停机原因；14314 设备不存在 |
+| POST   | /status-logs/{id}/close/      | 手动结束某段状态                 | 14313 结束时间早于开始时间 |
+| GET    | /oee-records/                 | OEE 日快照列表 | 14221 stat_date 格式错误 |
+| POST   | /oee-records/compute/         | 按日重算某天 OEE（幂等）         | 14221；14222 days 非法；14314 |
+| GET    | /oee/summary/                 | OEE 汇总（多天/单设备/含排除项） | 14221；14222 |
+| GET    | /equipments/{id}/tool-life/   | 单台刀具寿命：额定/已用/剩余/是否超，只读不开单 | — |
+| POST   | /equipments/tool-life-scan/   | 批量扫描并按需开换刀工单（auto_ticket=false 只看不开） | — |
+
+错误码均已登记 docs/error-codes.md 84–89 行，号段避让说明：
+142xx 归设备台账/OEE 参数类，143xx 归状态流水类；
+原拟的 14201/14203 已被占用（重复设备编码 / 非法工序类型），故改用 14221/14222/14311~14314。
+
+--------------------------------------------------------
+四、Q3：本周新增/修改的页面（URL + 菜单 code）
+--------------------------------------------------------
+| 页面 | URL | 菜单 code | 性质 | 备注 |
+|------|-----|-----------|------|------|
+| OEE 分析 | /#/equipment/oee | equipment_oee | 修改（占位→真实页） | 菜单是 A 原有条目，我只换了组件 |
+| AGV 地图 | /#/logistics/agv-map | logistics_agv_map | 新增 | ⚠️ 可能与 A 的重复，见下 |
+
+【可能与 A 的重复】——请 A 定用谁的，我不自行改动：
+1. 菜单 logistics_agv_map：我在 init_core.py 加了 4 行，同时在 seed_d_menus.py 也有一条同功能记录，
+   两条都可能与 A 的菜单种子撞车。建议二选一，我倾向于保留 seed_d_menus 那条（不动 init_core）。
+2. 前端页面：设备台账 EquipmentList.vue、AGV 台账 AgvList.vue、库龄分析 StockAging.vue
+   三个页面 main 上已有 A 的版本（191/175/219 行），我的是 341/339/210 行。
+   合并时 7 个文件冲突，5 个属「同功能双份实现」，按规矩不自己解，已在 PR #3 正文列清单。
+
+--------------------------------------------------------
+五、Q4：还没做完的 + 预计时间
+--------------------------------------------------------
+
+1) OEE 产量改实测归集（按 B 的 operation.equipment_id）
+   —— 预计 1 天，但依赖主线合并。
+   B 已回执确认：pl_work_order_operation 自带 equipment_id，pl_schedule_plan_detail 有排产快照，
+   接口 /planning/work-orders/{id}/ 的 operations[].equipment_code 可直接取。
+   我当前分支 dw3 上没有 planning 的 WorkOrderOperation（B 的代码在 main），所以现在写等于对着空气改。
+   合并后把 allocate_day_output 的「按工序类型分摊」换成「按 operation.equipment_id 直取」即可，
+   仅 is_equipment_free=True 的下料/检验仍需兜底。
+
+2) 跨模块主干「领料 → AGV → 开工」端到端联调
+   —— 预计 1 天（不含排队），依赖 A 定联调时间 + C 的开工回写接口就绪。
+   测试报告 9.1 节已如实写「未覆盖」，没有拿单模块用例充数。
+
+3) 三份文档并稿 —— 预计 0.5 天，等 A 给章号与体例。
+   文档本身已完成（docs/role-d-w7/）。
+
+4) PR #3 冲突 —— 预计 0.5 天，等 A 定三个页面用谁的。
+   我解冲突只需：以 main 为底 + 并入 W7 路由与 API。
+
+5) W8 AI 使用记录汇总 —— 预计 1.5 天，等各人提交各自部分（我是汇总人，不是执笔人）。
+
+6) 换型时间实测 —— 已关闭，不再列为遗留。
+   B 2026-12-14 回执：30 对换型全部为估算值（source=estimated），
+   敏感性分析显示换型 ±50% 只让 makespan 变 ±0.3%，不影响结论；
+   B 排产用的是 pr_changeover_matrix，与 D 的 /equipments/available/ 的 changeover_minutes 不要混用。
+
+--------------------------------------------------------
+六、口径与风险（评审会被问的三条）
+--------------------------------------------------------
+1. OFF 不计入计划时间：否则全厂 OEE 会随订单饱满度漂移（没排产的分母变大，OEE 假性变低）。
+2. planned=0 返回 0 而不是 100%：没生产就没有 OEE，不能让它变成满分污染加权平均。
+3. P>1 只告警不截断：P 超过 100% 一定是数据错（产量归错设备或理想产能填小了），
+   截断会把数据错误藏起来，宁可让它在图上显眼。
+
+--------------------------------------------------------
+七、演示怎么跑（三条命令 + 两个地址）
+--------------------------------------------------------
+python manage.py seed_w7_oee --days 7 --reset --seed 20261214
+python manage.py check_tool_life --dry-run
+python manage.py seed_agvs --keep-battery && python manage.py demo_w5_schedule --reset --tasks 6
+
+页面：/#/equipment/oee、/#/logistics/agv-map（admin / admin123）
+验收截图：docs/role-d-w7/截图/oee-页面.png、agvmap-播放中.png
+
+========================================================
+自查三条（对应提醒）
+========================================================
+1. 重复项：已在上文标注「可能与 A 的重复」共 4 处（3 个页面 + 1 条菜单），未自行改动 A 的文件。
+2. 错误码：新增 6 个，均已查 docs/error-codes.md 号段占用，14201/14203 的坑已避让。
+3. 分支：只有 dw3 一条，未开新分支；W8 内合完即冻结。
+========================================================
