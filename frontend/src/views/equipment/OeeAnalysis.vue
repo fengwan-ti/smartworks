@@ -1,6 +1,6 @@
 <template>
   <div class="sw-page">
-    <!-- 顶部筛选：日期 + 天数 + 重算。默认今天，进来就能看到东西 -->
+    <!-- 顶部筛选：日期 + 天数 + 重算。默认今天；今天没数据时自动落到最近有数据的一天 -->
     <div class="sw-toolbar sw-toolbar--card">
       <strong style="font-size: 14px">OEE 分析</strong>
       <el-date-picker
@@ -10,9 +10,9 @@
         value-format="YYYY-MM-DD"
         :clearable="false"
         style="width: 140px; margin-left: 12px"
-        @change="load"
+        @change="() => load(false)"
       />
-      <el-select v-model="days" size="small" style="width: 110px" @change="load">
+      <el-select v-model="days" size="small" style="width: 110px" @change="() => load(false)">
         <el-option :value="1" label="当天" />
         <el-option :value="7" label="近 7 天" />
         <el-option :value="30" label="近 30 天" />
@@ -21,9 +21,9 @@
         含不计入设备
       </el-checkbox>
       <div style="margin-left: auto; display: flex; gap: 8px">
-        <el-button size="small" :loading="loading" @click="load">刷新</el-button>
+        <el-button size="small" :loading="loading" @click="load(true)">刷新</el-button>
         <el-button size="small" type="primary" :loading="computing" @click="onCompute">
-          重算当天
+          重算所选日
         </el-button>
       </div>
     </div>
@@ -224,8 +224,25 @@ function weighted(rows, field) {
   return w > 0 ? sum / w : 0
 }
 
-async function load() {
+/**
+ * 当天没有 OEE 记录时（早班还没跑完、或演示数据只到昨天），自动落到最近有数据的一天。
+ * 不做这一步，晚上/清晨打开页面就是 0.0%，看起来像功能坏了 —— 这比数字不准更伤。
+ * 只在「首次进入」时回退，用户手动选日期不回退，否则会抢用户的选择。
+ */
+async function fallbackToLatestDate() {
+  const probe = await fetchOeeSummary({
+    stat_date: statDate.value,
+    days: 14,
+    include_excluded: includeExcluded.value ? 1 : 0
+  })
+  const valid = (probe.rows || []).filter((r) => Number(r.planned_minutes) > 0)
+  if (!valid.length) return ''
+  return valid.reduce((a, b) => (a.stat_date > b.stat_date ? a : b)).stat_date
+}
+
+async function load(autoFallback = true) {
   loading.value = true
+  let empty = false
   try {
     const data = await fetchOeeSummary({
       stat_date: statDate.value,
@@ -238,6 +255,9 @@ async function load() {
     kpi.performance = weighted(rows.value, 'performance')
     kpi.quality = weighted(rows.value, 'quality')
     kpi.equipmentCount = data.equipment_count || 0
+    // 有行不等于有数据：当天记录可能是 planned=0 的空壳（早班还没开始计时），
+    // 这时候 overall_oee 必然是 0，不能当成「有数据」。
+    empty = !rows.value.some((r) => Number(r.planned_minutes) > 0)
 
     // 默认选 OEE 最低的那台：演示时先看最差的，才有话可说
     if (!selectedCode.value && rows.value.length) {
@@ -252,6 +272,15 @@ async function load() {
   } finally {
     loading.value = false
   }
+
+  if (empty && autoFallback) {
+    const latest = await fallbackToLatestDate()
+    if (latest && latest !== statDate.value) {
+      statDate.value = latest
+      ElMessage.info(`所选日期没有设备运行数据，已切到最近有数据的一天：${latest}`)
+      await load(false)
+    }
+  }
 }
 
 async function onCompute() {
@@ -259,7 +288,7 @@ async function onCompute() {
   try {
     const res = await computeOee({ stat_date: statDate.value })
     ElMessage.success(`已重算 ${res.count} 台设备（${res.stat_date}）`)
-    await load()
+    await load(false)
   } catch (e) {
     console.error('[OEE] 重算失败', e)
   } finally {

@@ -152,7 +152,9 @@ class Command(BaseCommand):
             return 0, 0, Decimal('0'), Decimal('0')
         elapsed = int((now - shift_start).total_seconds() // 60)
         shift_minutes = min(shift_minutes, elapsed)
-        if shift_minutes < 60:
+        # 门槛放到 15 分钟：早班刚开始就演示的场合（8:10 打开页面），
+        # 原来卡 60 分钟会让「今天」整天没有数据，页面一片 0.0%，像功能坏了。
+        if shift_minutes < 15:
             return 0, 0, Decimal('0'), Decimal('0')
 
         # 四段时长：先定份额，再换算成分钟，最后补到 720
