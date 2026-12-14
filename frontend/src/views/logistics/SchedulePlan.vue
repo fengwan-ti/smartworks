@@ -26,7 +26,20 @@
             / 基线 {{ pct(result.baseline.empty_ratio) }}
           </span>
         </div>
-        <div class="sw-metric__foot">空驶里程 ÷ 总里程</div>
+        <div class="sw-metric__foot">
+          <!-- improvement.empty_ratio_delta = 基线 − 优化：正数是改善，负数是变差。
+               必须写出方向：55.4% / 基线 52.8% 单看数字像变好了，其实是为了压缩工期多跑空趟。 -->
+          <el-tag
+            v-if="improve.empty_ratio_delta !== undefined && improve.empty_ratio_delta !== null"
+            :type="improve.empty_ratio_delta >= 0 ? 'success' : 'warning'"
+            size="small"
+            effect="light"
+          >
+            {{ improve.empty_ratio_delta >= 0 ? '改善' : '变差' }}
+            {{ Math.abs(improve.empty_ratio_delta * 100).toFixed(1) }} 个百分点
+          </el-tag>
+          <span v-else>空驶里程 ÷ 总里程</span>
+        </div>
       </div>
       <div class="sw-metric">
         <div class="sw-metric__label">任务 / 用车</div>
@@ -89,10 +102,15 @@
         <el-input-number v-model="limit" :min="1" :max="200" :step="5" style="width: 130px" />
 
         <el-button type="primary" :loading="computing" @click="onCompute(false)">算一套方案</el-button>
-        <el-button type="success" :loading="applying" :disabled="!hasPlan" @click="onCompute(true)">
+        <!-- 不加 :disabled="!hasPlan"：后端 /agv-schedule/ 收 apply=true 就是"算完直接下发"，
+             前端拦着反而让人点一下没反应（2026-11-15 无头验收时就卡在这 ——
+             按钮是灰的、点了没动静，现场会以为系统坏了）。 -->
+        <el-button type="success" :loading="applying" @click="onCompute(true)">
           算并下发
         </el-button>
         <el-button :loading="loadingHistory" @click="loadHistory">刷新历史</el-button>
+        <!-- W6：方案下发后到地图页回放走位。放这里是因为"派完车想看车怎么跑"是同一个动作 -->
+        <el-button @click="$router.push('/logistics/agv-map')">AGV 地图</el-button>
       </div>
       <div class="sw-sub" style="margin-bottom: 12px">
         三个条件都可留空：「算一套方案」只算并留档（draft），不改任务状态；「算并下发」才真正派车。
@@ -100,12 +118,21 @@
       </div>
 
       <el-alert
+        v-if="autoLoadedCode"
+        type="success"
+        :closable="false"
+        show-icon
+        :title="`当前展示最近一次方案 ${autoLoadedCode}（仅预览，任务状态没动）`"
+        description="要按当下待派车任务重算，点「算一套方案」；要把任务真的挂到车上，点「算并下发」。"
+      />
+
+      <el-alert
         v-if="!hasPlan"
         type="info"
         :closable="false"
         show-icon
         title="还没有方案"
-        description="调度对象是「待派车」的搬运任务。如果提示没有待派任务，先跑 manage.py demo_w5_schedule 造几条。"
+        description="调度对象是「待派车」的搬运任务。没有待派任务时，先跑 manage.py demo_w5_pipeline --reset --derive-only 造 B 的 16 条 legs（或 demo_w5_schedule 造 6 条手工任务）。"
       />
 
       <!-- 每台车一张卡：顺序就是现场执行的顺序，别用表格按列排 —— 看顺序时表格不直观 -->
@@ -234,6 +261,7 @@ import BaseTable from '@/components/BaseTable.vue'
 import {
   buildSchedule,
   fetchAgvs,
+  fetchSchedulePlan,
   fetchSchedulePlans,
   fetchTransportTasks
 } from '@/api/logistics'
@@ -256,6 +284,9 @@ const taskOptions = ref([])
 
 const historyVisible = ref(false)
 const historyCurrent = ref(null)
+// 打开页面时自动带出的最近一次方案（方案编号），换页面再回来也能看到上次算的结果。
+// 不自动带的话，顶部 KPI 全显示「—」+「还没有方案」，验收的人会以为没算过。
+const autoLoadedCode = ref('')
 
 const hasPlan = computed(() => (result.value.plans || []).length > 0)
 const improve = computed(() => result.value.improvement || {})
@@ -294,7 +325,7 @@ function pct(value) {
 async function onCompute(apply) {
   if (apply) {
     const confirmed = await ElMessageBox.confirm(
-      '下发会把任务真的挂到车上、状态改成「已派车」。确定吗？',
+      '会先算一套方案，再把任务真的挂到车上、状态改成「已派车」。确定吗？',
       '算并下发',
       { confirmButtonText: '下发', cancelButtonText: '再想想', type: 'warning' }
     ).catch(() => false)
@@ -334,10 +365,27 @@ async function loadHistory() {
     const data = await fetchSchedulePlans({ page: historyPage.value, page_size: 10 })
     history.value = (data && data.results) || []
     historyTotal.value = (data && data.count) || 0
+    // 第一页且还没算过方案时，把最近一次方案带进上面的大盘（只读展示，不改任务状态）
+    if (historyPage.value === 1 && !hasPlan.value && history.value.length) {
+      await loadPlanDetail(history.value[0])
+    }
   } catch (e) {
     console.error('[SchedulePlan] 历史方案加载失败', e)
   } finally {
     historyLoading.value = false
+  }
+}
+
+/** 把某条历史方案的 detail 铺到大盘上（detail 里的字段与算完返回的一致）。 */
+async function loadPlanDetail(row) {
+  try {
+    const data = await fetchSchedulePlan(row.id)
+    const detail = (data && data.detail) || {}
+    if (!(detail.plans || []).length) return
+    result.value = detail
+    autoLoadedCode.value = (data && data.code) || row.code || ''
+  } catch (e) {
+    console.error('[SchedulePlan] 方案详情加载失败', e)
   }
 }
 
