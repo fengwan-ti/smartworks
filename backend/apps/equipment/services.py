@@ -1175,78 +1175,161 @@ def _step_types_of(equipment):
     )
 
 
-def allocate_day_output(equipment, stat_date):
-    """把当天报工量摊到这台设备上。**近似口径，报告里要写明**。
-
-    为什么需要摊：C 的报工表（mo_report_record）有工序类型和良品/不良数，
-    但**没有设备字段**——一条报工只说明「这道工序做了多少」，不说明在哪台机床上做的。
-    而 OEE 必须按设备算，所以要用「工序类型」这座桥：
-
-        设备能力表说「这台能干哪几种工序」→ 报工表说「这种工序今天做了多少」
-        → 同一工序只有一台设备能做：全给它
-        → 同一工序多台设备能做：按各设备当天运行分钟占比分摊
-
-    分摊的代价：两台同型号机床同时开工时，分不清活是谁干的，只能按时间比例。
-    这是**近似不是实测**。要精确，必须让报工带上 equipment_id —— 已写进给 C 的
-    接口需求（W7 依赖清单第 2 条），第一代先这么跑，报告里如实标注。
-    """
+def _day_reports(stat_date):
+    """当天有效报工（C 的 mo_report_record）。"""
     from apps.production.models import WorkReport
 
-    step_types = _step_types_of(equipment)
-    if not step_types:
-        return Decimal('0'), Decimal('0'), 'NO_CAPABILITY'
-
     day_start, day_end = _day_window(stat_date)
-    reports = WorkReport.objects.filter(
-        is_active=True, status='normal', step_type__in=step_types,
+    return WorkReport.objects.filter(
+        is_active=True, status='normal',
         end_time__gte=day_start, end_time__lt=day_end,
     )
+
+
+def _operation_equipment_map(reports):
+    """报工 → 设备：用 (work_order_id, operation_seq) 去排产工序表取 equipment_id。
+
+    这是 D-3 的关键一跳。报工表本身没有设备字段，但**排产工序表有**：
+    排产时每道工序已经定好上哪台设备（`pl_work_order_operation.equipment_id`，
+    B 2026-12-14 回执确认该字段早就在），报工的 (工单, 工序序号) 与它一一对应。
+    所以产量不需要再按「工序类型 + 运行时间」猜，可以按实测归集。
+    """
+    from apps.planning.models import WorkOrderOperation
+
+    keys = list(
+        reports.filter(work_order_id__isnull=False)
+        .values_list('work_order_id', 'operation_seq')
+        .distinct()
+    )
+    if not keys:
+        return {}
+    ops = WorkOrderOperation.objects.filter(
+        work_order_id__in={k[0] for k in keys},
+        seq__in={k[1] for k in keys},
+    ).values('work_order_id', 'seq', 'equipment_id')
+    return {(o['work_order_id'], o['seq']): o['equipment_id'] for o in ops}
+
+
+def _report_amounts(rep):
+    good = Decimal(rep['good_qty'] or 0)
+    bad = Decimal(rep['defect_qty'] or 0)
+    return good + bad, good
+
+
+def _allocate_unmatched(equipment, stat_date, report_rows):
+    """没对上设备的报工，才按老的「工序类型 + 运行分钟占比」近似摊。
+
+    只在两种情况下还有这类报工：
+      ① 手工报工没带工单（work_order_id 为空）——没有工序可对；
+      ② 工单还没排产 / 工序没定设备（equipment_id 为空）。
+    有实测就不该再摊，这里只补缺口，避免同一笔报工被算两次。
+    """
+    step_types = _step_types_of(equipment)
+    if not report_rows or not step_types:
+        return Decimal('0'), Decimal('0')
 
     total_out = Decimal('0')
     total_good = Decimal('0')
     for step_type in step_types:
-        rows = reports.filter(step_type=step_type)
-        if not rows.exists():
+        rows = [r for r in report_rows if r['step_type'] == step_type]
+        if not rows:
             continue
-        step_good = rows.aggregate(v=Sum('good_qty'))['v'] or Decimal('0')
-        step_bad = rows.aggregate(v=Sum('defect_qty'))['v'] or Decimal('0')
+        step_good = sum((Decimal(r['good_qty'] or 0) for r in rows), Decimal('0'))
+        step_bad = sum((Decimal(r['defect_qty'] or 0) for r in rows), Decimal('0'))
         step_out = step_good + step_bad
 
-        peers = list(
+        peers = sorted(set(
             EquipmentCapability.objects.filter(step_type=step_type, is_active=True)
-            .values_list('equipment_id', flat=True).distinct()
-        )
+            .values_list('equipment_id', flat=True)
+        ))
         if len(peers) <= 1:
-            total_out += step_out
-            total_good += step_good
+            if peers and peers[0] == equipment.id:
+                total_out += step_out
+                total_good += step_good
+            continue
+        if equipment.id not in peers:
             continue
 
-        # 多台设备都能做：按当天运行分钟占比分摊
-        my_run = status_minutes_in_day(equipment, stat_date).get(
-            EquipmentRunStatus.RUN, 0)
         peer_runs = {}
         for peer_id in peers:
             peer = Equipment.objects.filter(pk=peer_id).first()
-            if peer is None:
-                continue
-            peer_runs[peer_id] = status_minutes_in_day(peer, stat_date).get(
-                EquipmentRunStatus.RUN, 0)
+            if peer is not None:
+                peer_runs[peer_id] = status_minutes_in_day(peer, stat_date).get(
+                    EquipmentRunStatus.RUN, 0)
         all_run = sum(peer_runs.values())
         if all_run <= 0:
             continue
-        share = Decimal(my_run) / Decimal(all_run)
+        share = Decimal(peer_runs.get(equipment.id, 0)) / Decimal(all_run)
         total_out += step_out * share
         total_good += step_good * share
 
-    return total_out, total_good, 'ALLOCATED_BY_STEP_TYPE'
+    return total_out, total_good
+
+
+def allocate_day_output(equipment, stat_date):
+    """当天这台设备的产出与良品：**优先实测，缺映射才回退近似**。
+
+    实测（第一优先，D-3 起）
+        报工 (work_order_id, operation_seq) → 排产工序 (work_order, seq) 的 equipment。
+        排产时设备已定，报工量就是这台设备干的，不需要摊。
+        来源标记 `MEASURED_BY_OPERATION`。
+
+    近似（只补缺口）
+        报工没带工单、或工序还没定设备时，退回第一代口径：
+        设备能力表说「这台能干哪几种工序」→ 报工说「这种工序做了多少」→
+        同一工序只有一台设备能做就全给它，多台能做就按当天运行分钟占比分摊。
+        来源标记 `ALLOCATED_BY_STEP_TYPE`；两种混用时 `MIXED_MEASURED_AND_ALLOCATED`。
+
+    为什么不能只用近似：两台同型号机床同时开工时分不清活是谁干的，单台 P 会失真
+    （信息同步单「已知限制」第 4 条）。现在这跳打通，该限制可以删。
+    """
+    reports = _day_reports(stat_date)
+    if not reports.exists():
+        return Decimal('0'), Decimal('0'), 'NO_REPORT'
+
+    op_map = _operation_equipment_map(reports)
+    measured_out = Decimal('0')
+    measured_good = Decimal('0')
+    unmatched = []
+    for rep in reports.values('work_order_id', 'operation_seq', 'step_type',
+                              'good_qty', 'defect_qty'):
+        if rep['work_order_id'] is None:
+            unmatched.append(rep)
+            continue
+        eq_id = op_map.get((rep['work_order_id'], rep['operation_seq']))
+        if eq_id is None:
+            unmatched.append(rep)
+            continue
+        if eq_id == equipment.id:
+            out, good = _report_amounts(rep)
+            measured_out += out
+            measured_good += good
+
+    approx_out, approx_good = _allocate_unmatched(equipment, stat_date, unmatched)
+    total_out = measured_out + approx_out
+    total_good = measured_good + approx_good
+
+    if total_out <= 0 and not _step_types_of(equipment):
+        return Decimal('0'), Decimal('0'), 'NO_CAPABILITY'
+    if total_out <= 0:
+        return Decimal('0'), Decimal('0'), 'NO_OUTPUT'
+
+    if measured_out > 0 and approx_out > 0:
+        source = 'MIXED_MEASURED_AND_ALLOCATED'
+    elif measured_out > 0:
+        source = 'MEASURED_BY_OPERATION'
+    else:
+        source = 'ALLOCATED_BY_STEP_TYPE'
+    return total_out, total_good, source
 
 
 def build_oee_record(equipment, stat_date, *, output_qty=None, good_qty=None,
-                     save=True):
+                     save=True, qty_source=None):
     """算一台设备一天的 OEE 并落库（幂等：同一天重复算覆盖旧值）。
 
     output_qty / good_qty 显式传入时以传入为准（手工补录/外部系统对接），
-    否则按 allocate_day_output 的近似口径从报工表摊。
+    否则走 allocate_day_output：先按报工→工序设备实测，缺映射才回退工序类型近似。
+    演示种子等特殊来源可用 qty_source 覆盖留痕（如 DEMO_SEED），不要伪装成实测。
     """
     buckets = status_minutes_in_day(equipment, stat_date)
     if output_qty is None or good_qty is None:
@@ -1255,6 +1338,8 @@ def build_oee_record(equipment, stat_date, *, output_qty=None, good_qty=None,
         good_qty = auto_good if good_qty is None else good_qty
     else:
         source = 'MANUAL'
+    if qty_source:
+        source = qty_source
 
     cap = (EquipmentCapability.objects.filter(equipment=equipment, is_active=True)
            .order_by('-capacity_per_hour').values_list('capacity_per_hour', flat=True)
@@ -1286,6 +1371,7 @@ def build_oee_record(equipment, stat_date, *, output_qty=None, good_qty=None,
         'performance': Decimal(str(result['performance'])),
         'quality': Decimal(str(result['quality'])),
         'oee': Decimal(str(result['oee'])),
+        'qty_source': source,
     }
     record, _ = OeeRecord.objects.update_or_create(
         equipment=equipment, stat_date=stat_date, defaults=defaults,
@@ -1315,6 +1401,16 @@ def oee_summary(stat_date, *, days=1, equipment_code=None, only_counted=True):
     total_weight = Decimal('0')
     weighted = Decimal('0')
     for rec in qs.order_by('stat_date', 'equipment__code'):
+        # 用落库的分钟/产量把告警重算一遍：不额外查库，也让「P>1」这类问题能被页面直接看到
+        warnings = compute_oee(
+            run_minutes=rec.run_minutes,
+            setup_minutes=rec.setup_minutes,
+            down_minutes=rec.down_minutes,
+            idle_minutes=rec.idle_minutes,
+            output_qty=rec.output_qty,
+            good_qty=rec.good_qty,
+            ideal_capacity_per_hour=rec.ideal_capacity_per_hour,
+        )['warnings']
         rows.append({
             'equipment_id': rec.equipment_id,
             'equipment_code': rec.equipment.code,
@@ -1331,6 +1427,9 @@ def oee_summary(stat_date, *, days=1, equipment_code=None, only_counted=True):
             'performance': float(rec.performance),
             'quality': float(rec.quality),
             'oee': float(rec.oee),
+            'qty_source': rec.qty_source,
+            'performance_over_1': float(rec.performance) > 1.0001,
+            'warnings': warnings,
         })
         total_weight += Decimal(rec.planned_minutes)
         weighted += Decimal(rec.oee) * Decimal(rec.planned_minutes)
@@ -1342,6 +1441,7 @@ def oee_summary(stat_date, *, days=1, equipment_code=None, only_counted=True):
         'rows': rows,
         'overall_oee': round(overall, 4),
         'equipment_count': len({r['equipment_id'] for r in rows}),
+        'performance_over_1_count': sum(1 for r in rows if r['performance_over_1']),
     }
 
 

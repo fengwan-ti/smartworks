@@ -582,6 +582,12 @@ class OeeRecord(models.Model):
     oee = models.DecimalField(
         max_digits=6, decimal_places=4, default=0, verbose_name='OEE',
     )
+    qty_source = models.CharField(
+        max_length=32, blank=True, default='', verbose_name='产量来源',
+        help_text='MEASURED_BY_OPERATION=报工→工序设备实测；'
+                  'ALLOCATED_BY_STEP_TYPE=按工序类型近似分摊；'
+                  'MIXED_MEASURED_AND_ALLOCATED=两者都有',
+    )
     is_active = models.BooleanField(default=True, verbose_name='是否有效')
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
     updated_at = models.DateTimeField(auto_now=True, verbose_name='更新时间')

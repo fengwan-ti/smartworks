@@ -530,7 +530,7 @@ md_workstation.agv_load_point → lg_road_node.code（必须是 type=dock）
 
 ---
 
-## 2.13 equipment 新增（D 交付，W7，待随 PR #3 合并）
+## 2.13 equipment 新增（D 交付，W7，已随 `dw3` 并入）
 
 来源：D 的《接口与表变更清单-W7.md》，这里照抄口径，不改字段名。
 
@@ -562,6 +562,14 @@ md_workstation.agv_load_point → lg_road_node.code（必须是 type=dock）
               "quality": 0.99, "planned_minutes": 2880,
               "output_qty": 960, "good_qty": 950 } ] }
 ```
+
+### 2026-12-14 第二批补充（D-3 / D-4 / D-5）
+
+| 变更 | 内容 |
+|---|---|
+| OEE 产量归集 | 从「按工序类型近似分摊」改为**先实测**：报工 `(work_order_id, operation_seq)` → `pl_work_order_operation.equipment_id`；只有报工没工单、或工序没定设备时才回退近似。公式与三率不变 |
+| `oee-records` / `oee/summary` 新增字段 | `qty_source`（`MEASURED_BY_OPERATION` / `ALLOCATED_BY_STEP_TYPE` / `MIXED_MEASURED_AND_ALLOCATED` / `DEMO_SEED` / `MANUAL` / `NO_REPORT` / `NO_OUTPUT`）、`qty_source_label`、`performance_over_1`（bool）、`warnings`（`NO_PLAN` / `NO_RUN` / `NO_CAPACITY` / `GOOD_EXCEEDS_OUTPUT` / `PERFORMANCE_OVER_1`）；summary 顶层多 `performance_over_1_count` |
+| `transport-tasks` 新增字段 | `handling_seconds`（只读，= `scheduling.DEFAULT_HANDLING_SECONDS` = 120 s）。地图动画按「里程 ÷ 车速 + 每趟装卸停留」回放，与调度代价函数同源 |
 
 ### 三条口径决定（答辩会被问）
 

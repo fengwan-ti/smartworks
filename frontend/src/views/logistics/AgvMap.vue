@@ -157,7 +157,8 @@
 
       <div class="am-foot">
         <div>
-          动画按<b>计划里程 ÷ 车速</b>推进（车速取 AGV 台账的 mm/s），不含装卸停留时间；
+          动画按<b>计划里程 ÷ 车速 + 每趟装卸停留</b>推进（车速取 AGV 台账 mm/s；
+          装卸 2 分钟/趟由后端 <code>scheduling.DEFAULT_HANDLING_SECONDS</code> 下发，停了车就在工位不动）；
           空驶段与载货段分别用灰色虚线与彩色实线表示。若某台车的起点与任务起点之间不可达，
           该车按"停在原地"处理，不猜测路径。
         </div>
@@ -184,7 +185,7 @@
  * 三条约束（写在代码里，防止以后被"优化"掉）：
  *   1. 不造车：只画台账里 is_active 的车，没有任务的车停在 current_node，不虚构轨迹
  *   2. 不猜路：起点与任务起点不可达时不画直线，直接原地不动
- *   3. 不美化数字：进度按里程百分比算，ETA 按剩余里程 ÷ 车速算，都不做平滑
+ *   3. 不美化数字：进度按时间轴算（里程 ÷ 车速 + 装卸停留），ETA 取最慢那台，都不做平滑
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -338,6 +339,7 @@ const routes = computed(() => {
     let cur = agv.current_node_code
     let totalMm = 0
     let ok = true
+    const speed = Number(agv.speed) || 1000
 
     for (const t of myTasks) {
       if (!cur || !t.from_node_code || !t.to_node_code) { ok = false; break }
@@ -349,12 +351,36 @@ const routes = computed(() => {
         legs.push({ type: 'empty', codes: seg.codes, mm: seg.mm, task: t.code })
         totalMm += seg.mm
       }
-      // 载货：任务起点 → 任务终点
+      // 载货：任务起点 → 任务终点。到手卸货 + 下一趟装货的停留挂在载货段末尾
       const seg2 = shortest(t.from_node_code, t.to_node_code)
       if (!seg2) { ok = false; break }
-      legs.push({ type: 'loaded', codes: seg2.codes, mm: seg2.mm, task: t.code })
+      legs.push({
+        type: 'loaded', codes: seg2.codes, mm: seg2.mm, task: t.code,
+        handling: Number(t.handling_seconds || 0)
+      })
       totalMm += seg2.mm
       cur = t.to_node_code
+    }
+
+    // 时间轴：走一段 + 卸/装停留。装卸秒数由后端给（scheduling.DEFAULT_HANDLING_SECONDS），
+    // 前端不再自己写 120 —— 两边一旦不一致，动画和调度算的 ETA 就会对不上。
+    const timeline = []
+    let clock = 0
+    let dwellS = 0
+    if (ok) {
+      for (const leg of legs) {
+        const dur = leg.mm / speed
+        timeline.push({ kind: 'move', leg, t0: clock, t1: clock + dur })
+        clock += dur
+        if (leg.type === 'loaded' && leg.handling > 0) {
+          timeline.push({
+            kind: 'dwell', leg, node: leg.codes[leg.codes.length - 1],
+            t0: clock, t1: clock + leg.handling
+          })
+          clock += leg.handling
+          dwellS += leg.handling
+        }
+      }
     }
 
     list.push({
@@ -368,6 +394,9 @@ const routes = computed(() => {
       node: agv.current_node_code,
       tasks: myTasks,
       legs: ok ? legs : [],
+      timeline,
+      totalS: clock,
+      dwellS,
       totalMm: ok ? totalMm : 0,
       reachable: ok,
       startPoint: cur && !myTasks.length ? px(agv.current_node_code) : null,
@@ -385,30 +414,52 @@ const activeAgvCount = computed(() => activeRoutes.value.length)
 const totalMm = computed(() =>
   activeRoutes.value.reduce((s, r) => s + r.totalMm, 0))
 
-/** 全部跑完所需秒数：取最慢那台（各车并行） */
+/** 全部跑完所需秒数：取最慢那台（各车并行）。含装卸停留，与调度口径同源 */
 const etaSeconds = computed(() => {
   let m = 0
   activeRoutes.value.forEach((r) => {
-    const s = r.totalMm / r.speed
-    if (s > m) m = s
+    if (r.totalS > m) m = r.totalS
   })
   return Math.round(m)
 })
 
-// ---------------- 位置插值 ----------------
-function pointAt(legs, mm) {
-  // 沿 legs 走 mm 毫米，返回 SVG 坐标
-  let rest = mm
-  for (const leg of legs) {
-    if (rest <= leg.mm || leg === legs[legs.length - 1]) {
-      const ratio = leg.mm > 0 ? Math.min(rest / leg.mm, 1) : 1
-      return pointOnLeg(leg, ratio)
+/** 某时刻已走里程（停留时不再前进） */
+function travelledMm(route, t) {
+  let mm = 0
+  for (const ev of route.timeline) {
+    if (ev.kind === 'dwell') {
+      if (t < ev.t1) break
+      continue
     }
-    rest -= leg.mm
+    if (t >= ev.t1) {
+      mm += ev.leg.mm
+      continue
+    }
+    mm += Math.max(0, t - ev.t0) * route.speed
+    break
   }
-  return legs.length ? pointOnLeg(legs[legs.length - 1], 1) : { x: 0, y: 0 }
+  return Math.min(mm, route.totalMm)
 }
 
+/** 某时刻坐标：移动段内插值，停留段停在终点不动 */
+function positionAt(route, t) {
+  if (!route.legs.length) {
+    const p = route.startCode ? px(route.startCode) : { x: 0, y: 0 }
+    return p
+  }
+  const last = route.timeline[route.timeline.length - 1]
+  for (const ev of route.timeline) {
+    if (t <= ev.t1 || ev === last) {
+      if (ev.kind === 'dwell') return px(ev.node)
+      const mm = Math.min(Math.max(0, t - ev.t0) * route.speed, ev.leg.mm)
+      const ratio = ev.leg.mm > 0 ? mm / ev.leg.mm : 1
+      return pointOnLeg(ev.leg, Math.min(ratio, 1))
+    }
+  }
+  return px(route.startCode || '')
+}
+
+// ---------------- 位置插值 ----------------
 function pointOnLeg(leg, ratio) {
   const codes = leg.codes
   if (!codes || codes.length === 0) return { x: 0, y: 0 }
@@ -429,8 +480,8 @@ const frames = computed(() =>
       const p = r.startCode ? px(r.startCode) : { x: 0, y: 0 }
       return { code: r.code, seq: r.seq, color: r.color, x: p.x, y: p.y }
     }
-    const travelled = Math.min(elapsed.value * r.speed, r.totalMm)
-    const p = pointAt(r.legs, travelled)
+    const t = Math.min(elapsed.value, r.totalS)
+    const p = positionAt(r, t)
     return { code: r.code, seq: r.seq, color: r.color, x: p.x, y: p.y }
   })
 )
@@ -440,7 +491,7 @@ const trailLegs = computed(() => {
   const out = []
   routes.value.forEach((r) => {
     if (!r.legs.length) return
-    let rest = Math.min(elapsed.value * r.speed, r.totalMm)
+    let rest = travelledMm(r, elapsed.value)
     for (const leg of r.legs) {
       if (rest <= 0) break
       const used = Math.min(rest, leg.mm)
@@ -488,7 +539,7 @@ const taskPins = computed(() => {
 const maxSeconds = computed(() => {
   let m = 0
   activeRoutes.value.forEach((r) => {
-    const s = r.totalMm / r.speed
+    const s = r.totalS || 0
     if (s > m) m = s
   })
   return m || 1
@@ -548,7 +599,7 @@ const rows = computed(() =>
     battery: r.battery.toFixed(0),
     node: r.node,
     tasks: r.tasks,
-    pct: r.totalMm > 0 ? Math.min(100, (elapsed.value * r.speed / r.totalMm) * 100) : 0
+    pct: r.totalS > 0 ? Math.min(100, (elapsed.value / r.totalS) * 100) : 0
   }))
 )
 
@@ -558,7 +609,7 @@ const hintText = computed(() => {
   if (!activeAgvCount.value) return '当前没有已派车任务。去「调度工作台」生成方案并下发，或先跑 demo_w5_schedule --reset --tasks 6'
   if (!playing.value && elapsed.value === 0) return '点「播放」开始回放；灰色虚线是空驶，彩色实线是载货'
   if (elapsed.value >= maxSeconds.value) return '全部车辆已到达终点，点「重置」可再放一遍'
-  return '按计划里程 ÷ 车速推进，不含装卸停留时间'
+  return '按计划里程 ÷ 车速推进，每趟装卸停留 2 分钟（与调度同口径）'
 })
 
 function fmtDuration(sec) {

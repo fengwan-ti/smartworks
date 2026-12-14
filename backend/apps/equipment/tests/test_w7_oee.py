@@ -353,3 +353,143 @@ def test_tool_life_scan_endpoint_dry_run(api, machine):
     assert r.status_code == 200
     assert r.json()['data']['created'] == 0
     assert MaintenanceOrder.objects.filter(is_tool_change=True).count() == 0
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# D-3 / D-4：产量按「报工 → 工序设备」实测归集；P>1 在汇总与接口里显形
+# ══════════════════════════════════════════════════════════════════════════
+
+@pytest.fixture
+def product(db):
+    from apps.masterdata.models import Product
+    return Product.objects.create(code='P-D3', name='D3 试件')
+
+
+@pytest.fixture
+def two_turners(workshop):
+    """两台同工序能力的车床：近似口径下分不清活是谁干的，正是 D-3 要修的场景。"""
+    eqs = []
+    for code, name in (('EQ-T1', '1#车床'), ('EQ-T2', '2#车床')):
+        eq = Equipment.objects.create(code=code, name=name, workshop=workshop)
+        EquipmentCapability.objects.create(
+            equipment=eq, step_type='turning',
+            capacity_per_hour=Decimal('20'), precision_level='normal',
+        )
+        eqs.append(eq)
+    return eqs
+
+
+@pytest.fixture
+def work_order(product):
+    from apps.planning.models import WorkOrder
+    return WorkOrder.objects.create(
+        code='WO-D3-01', product=product,
+        qty=Decimal('10'), due_date=timezone.localdate(),
+    )
+
+
+def mk_report(work_order, seq, good, bad, day=None):
+    """当天的报工行。(工单, 工序序号) 是 D-3 归集的唯一线索。"""
+    from apps.production.models import WorkReport
+    day = day or (timezone.localdate() - timedelta(days=1))
+    end = timezone.make_aware(datetime.combine(day, time(15, 0)))
+    return WorkReport.objects.create(
+        code=f'WR-{work_order.pk}-{seq}-{str(good)}-{str(bad)}',
+        work_order_id=work_order.pk, operation_seq=seq, step_type='turning',
+        good_qty=Decimal(str(good)), defect_qty=Decimal(str(bad)),
+        end_time=end, status='normal',
+    )
+
+
+def test_output_follows_operation_equipment(two_turners, work_order):
+    """活明确排给 1# 车床，2# 就一分不能分 —— 不再按运行时间摊。"""
+    from apps.planning.models import WorkOrderOperation
+
+    eq1, eq2 = two_turners
+    day = timezone.localdate() - timedelta(days=1)
+    WorkOrderOperation.objects.create(
+        work_order=work_order, seq=10, step_type='turning', equipment=eq1)
+    mk_report(work_order, 10, 100, 5, day)
+    mk_log(eq1, EquipmentRunStatus.RUN, 0, 60)
+    mk_log(eq2, EquipmentRunStatus.RUN, 0, 240)     # 2# 跑得更久也不该分到
+
+    out1, good1, src1 = services.allocate_day_output(eq1, day)
+    assert (out1, good1) == (Decimal('105'), Decimal('100'))
+    assert src1 == 'MEASURED_BY_OPERATION'
+
+    out2, good2, src2 = services.allocate_day_output(eq2, day)
+    assert (out2, good2) == (Decimal('0'), Decimal('0'))
+    assert src2 == 'NO_OUTPUT'
+
+
+def test_report_without_work_order_falls_back_to_step_type(machine):
+    """没工单的手工报工没有工序可对，才退回老口径（这台只有它能做 turning，全给它）。"""
+    from apps.production.models import WorkReport
+
+    day = timezone.localdate() - timedelta(days=1)
+    end = timezone.make_aware(datetime.combine(day, time(15, 0)))
+    WorkReport.objects.create(
+        code='WR-NO-WO-1', work_order_id=None, operation_seq=1,
+        step_type='turning', good_qty=Decimal('30'), defect_qty=Decimal('2'),
+        end_time=end, status='normal',
+    )
+    out, good, src = services.allocate_day_output(machine, day)
+    assert (out, good) == (Decimal('32'), Decimal('30'))
+    assert src == 'ALLOCATED_BY_STEP_TYPE'
+
+
+def test_build_record_persists_qty_source(two_turners, work_order):
+    """产量来源要留痕，否则看板上分不清哪天的数是实测、哪天是摊的。"""
+    from apps.planning.models import WorkOrderOperation
+
+    eq1, _ = two_turners
+    day = timezone.localdate() - timedelta(days=1)
+    WorkOrderOperation.objects.create(
+        work_order=work_order, seq=10, step_type='turning', equipment=eq1)
+    mk_report(work_order, 10, 100, 5, day)
+    mk_log(eq1, EquipmentRunStatus.RUN, 0, 60)
+
+    r = services.build_oee_record(eq1, day)
+    assert r['qty_source'] == 'MEASURED_BY_OPERATION'
+    rec = OeeRecord.objects.get(equipment=eq1, stat_date=day)
+    assert rec.qty_source == 'MEASURED_BY_OPERATION'
+    assert rec.output_qty == Decimal('105.000')
+
+
+def test_summary_exposes_performance_over_1(workshop):
+    """P>1 不能只留在后端：汇总行要带标记，页面才有东西可显示。"""
+    day = timezone.localdate()
+    eq = Equipment.objects.create(code='EQ-OVER', name='定额偏低', workshop=workshop)
+    OeeRecord.objects.create(
+        equipment=eq, stat_date=day, planned_minutes=60, run_minutes=60,
+        output_qty=Decimal('100'), good_qty=Decimal('100'),
+        ideal_capacity_per_hour=Decimal('20'),
+        availability=Decimal('1'), performance=Decimal('5'),
+        quality=Decimal('1'), oee=Decimal('5'),
+        qty_source='MEASURED_BY_OPERATION',
+    )
+    s = services.oee_summary(day)
+    row = s['rows'][0]
+    assert row['performance_over_1'] is True
+    assert 'PERFORMANCE_OVER_1' in row['warnings']
+    assert s['performance_over_1_count'] == 1
+
+
+def test_serializer_exposes_warning_and_source(workshop):
+    """接口层同样带上标记与来源，前端不用自己猜。"""
+    from apps.equipment.serializers import OeeRecordSerializer
+
+    day = timezone.localdate()
+    eq = Equipment.objects.create(code='EQ-SER', name='序列化', workshop=workshop)
+    rec = OeeRecord.objects.create(
+        equipment=eq, stat_date=day, planned_minutes=60, run_minutes=60,
+        output_qty=Decimal('100'), good_qty=Decimal('100'),
+        ideal_capacity_per_hour=Decimal('20'),
+        availability=Decimal('1'), performance=Decimal('5'),
+        quality=Decimal('1'), oee=Decimal('5'),
+        qty_source='MEASURED_BY_OPERATION',
+    )
+    data = OeeRecordSerializer(rec).data
+    assert data['performance_over_1'] is True
+    assert 'PERFORMANCE_OVER_1' in data['warnings']
+    assert data['qty_source_label'].startswith('实测')

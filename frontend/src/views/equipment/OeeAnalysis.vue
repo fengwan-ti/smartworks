@@ -43,7 +43,12 @@
       <div class="sw-metric" :class="{ 'sw-metric--warn': kpi.performance > 1.0001 }">
         <div class="sw-metric__label">性能 P</div>
         <div class="sw-metric__value">{{ pct(kpi.performance) }}</div>
-        <div class="sw-metric__foot">产出 / 理论产出</div>
+        <div class="sw-metric__foot">
+          产出 / 理论产出
+          <span v-if="overPerfRows.length" class="sw-warn-text">
+            · {{ overPerfRows.length }} 台 P&gt;1
+          </span>
+        </div>
       </div>
       <div class="sw-metric">
         <div class="sw-metric__label">良品率 Q</div>
@@ -51,6 +56,23 @@
         <div class="sw-metric__foot">良品 / 总产出</div>
       </div>
     </div>
+
+    <!-- P>1 必须显形：OEE 不截断，数字就这么高，页面不提示等于白告警 -->
+    <el-alert
+      v-if="overPerfRows.length"
+      class="sw-oee-warn"
+      type="warning"
+      :closable="false"
+      show-icon
+    >
+      <template #title>
+        <strong>{{ overPerfRows.length }} 台设备性能 P &gt; 100%</strong>
+        <span class="sw-oee-warn__sub">
+          （{{ overPerfCodes }}）：产能定额填低了。OEE 按实算不截断，
+          请核对这些设备能力表的「产能(件/小时)」—— 这不是效率高的好消息
+        </span>
+      </template>
+    </el-alert>
 
     <div class="sw-grid sw-grid--two">
       <!-- 左：设备对比。横向条形，按 OEE 升序 —— 最差的排最上面 -->
@@ -113,19 +135,39 @@
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="产出 / 良品" width="120">
+        <el-table-column label="产出 / 良品" width="130">
           <template #default="{ row }">
             {{ fmtQty(row.output_qty) }} / {{ fmtQty(row.good_qty) }}
+          </template>
+        </el-table-column>
+        <el-table-column label="产量来源" width="150">
+          <template #default="{ row }">
+            <el-tag
+              :type="qtySourceTag(row.qty_source)"
+              size="small"
+              effect="plain"
+            >
+              {{ qtySourceLabel(row) }}
+            </el-tag>
           </template>
         </el-table-column>
         <el-table-column label="A" width="80">
           <template #default="{ row }">{{ pct(row.availability) }}</template>
         </el-table-column>
-        <el-table-column label="P" width="90">
+        <el-table-column label="P" width="110">
           <template #default="{ row }">
             <span :class="{ 'sw-warn-text': row.performance > 1.0001 }">
               {{ pct(row.performance) }}
             </span>
+            <el-tag
+              v-if="row.performance > 1.0001"
+              size="small"
+              type="warning"
+              effect="dark"
+              style="margin-left: 4px"
+            >
+              P&gt;1
+            </el-tag>
           </template>
         </el-table-column>
         <el-table-column label="Q" width="80">
@@ -156,8 +198,9 @@
  *
  * 数据口径（答辩会被问）：
  *   时间：D 自己的 eq_equipment_status_log，按区间与当天窗口求交集，跨天拆开算
- *   产量：C 的报工表，但报工没有设备字段 → 用「工序类型」做桥按运行时间占比分摊
- *         → 这是近似，报告里标注；精确做法要报工带 equipment_id
+ *   产量：**优先实测**——报工 (工单, 工序序号) 对排产工序表的 equipment_id（D-3 起）；
+ *         只有报工没工单 / 工序没定设备时才回退「工序类型 + 运行分钟占比」近似，
+ *         行上「产量来源」标签如实标：实测 / 近似 / 实测+近似
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -202,6 +245,36 @@ function oeeTag(v) {
   if (n >= 0.85) return 'success'
   if (n >= 0.6) return 'warning'
   return 'danger'
+}
+
+/** P>1 的行：要顶到页面最前面，不能只靠表格里一个小黄字 */
+const overPerfRows = computed(() =>
+  rows.value.filter((r) => Number(r.performance || 0) > 1.0001)
+)
+const overPerfCodes = computed(() =>
+  overPerfRows.value.map((r) => r.equipment_code).join('、')
+)
+
+function qtySourceLabel(row) {
+  if (row.qty_source_label) return row.qty_source_label
+  const map = {
+    MEASURED_BY_OPERATION: '实测（报工→工序设备）',
+    ALLOCATED_BY_STEP_TYPE: '近似（按工序类型分摊）',
+    MIXED_MEASURED_AND_ALLOCATED: '实测 + 近似',
+    MANUAL: '手工录入',
+    DEMO_SEED: '演示数据（种子）',
+    NO_REPORT: '无报工',
+    NO_OUTPUT: '无产出',
+    NO_CAPABILITY: '无能力配置'
+  }
+  return map[row.qty_source] || '—'
+}
+
+function qtySourceTag(source) {
+  if (source === 'MEASURED_BY_OPERATION') return 'success'
+  if (source === 'MIXED_MEASURED_AND_ALLOCATED') return 'warning'
+  if (source === 'ALLOCATED_BY_STEP_TYPE') return 'info'
+  return 'info'
 }
 
 function oeeClass(v) {
@@ -538,6 +611,13 @@ onBeforeUnmount(() => {
 .sw-warn-text {
   color: #c99a2e;
   font-weight: 600;
+}
+.sw-oee-warn {
+  margin-bottom: 12px;
+}
+.sw-oee-warn__sub {
+  margin-left: 6px;
+  color: #8a6d1f;
 }
 @media (max-width: 1100px) {
   .sw-grid--two {

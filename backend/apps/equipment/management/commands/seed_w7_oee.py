@@ -106,7 +106,8 @@ class Command(BaseCommand):
             for eq in equipments:
                 out_qty, good_qty = produced[(eq.id, date)]
                 services.build_oee_record(
-                    eq, date, output_qty=out_qty, good_qty=good_qty, save=True)
+                    eq, date, output_qty=out_qty, good_qty=good_qty, save=True,
+                    qty_source='DEMO_SEED')
                 records += 1
 
         summary = services.oee_summary(dates[-1], days=days)

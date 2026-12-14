@@ -253,14 +253,6 @@ const routes = [
         meta: { title: '设备状态监测' }
       },
       {
-        // W7：OEE 从占位页换成真实页。菜单树里本来就有这条（init_core 34 号），
-        // 只是之前没页面，点进来是「建设中」
-        path: 'equipment/oee',
-        name: 'equipment-oee',
-        component: () => import('@/views/equipment/OeeAnalysis.vue'),
-        meta: { title: 'OEE 分析' }
-      },
-      {
         // 告警页是新增的（init_core 原本没有这条菜单），
         // 不挂上来就只能在地址栏手输，超管巡页面看不到
         path: 'equipment/alarms',
@@ -310,7 +302,8 @@ const routes = [
         meta: { title: '设备台账' }
       },
       {
-        // 2026-12-14 定版：OEE 用 D 的完整版（A 的 OeeBoard.vue 两率版下线）
+        // 2026-12-14 定版：OEE 用 D 的完整版（A 的 OeeBoard.vue 两率版下线，不再挂号）
+        // 注意：这条路由只保留一份，重复注册同名 'equipment-oee' 会被 Vue Router 丢掉后者
         path: 'equipment/oee',
         name: 'equipment-oee',
         component: () => import('@/views/equipment/OeeAnalysis.vue'),
