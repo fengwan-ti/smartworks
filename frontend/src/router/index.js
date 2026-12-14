@@ -341,6 +341,14 @@ const routes = [
         name: 'inventory-aging',
         component: () => import('@/views/inventory/StockAging.vue'),
         meta: { title: '库龄分析' }
+      },
+      // 个人中心：不进侧边栏菜单，从右上角账号下拉进入
+      // 理由：改头像/改密码是「个人」动作，不是业务模块，放菜单里反而占一行
+      {
+        path: 'system/profile',
+        name: 'system-profile',
+        component: () => import('@/views/system/Profile.vue'),
+        meta: { title: '个人中心' }
       }
     ]
   },

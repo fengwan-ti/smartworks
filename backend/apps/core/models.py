@@ -130,6 +130,17 @@ class User(AbstractUser):
     )
     roles = models.ManyToManyField(Role, blank=True, related_name='users', verbose_name='角色')
     phone = models.CharField(max_length=20, blank=True, verbose_name='手机号')
+
+    # 头像：只存「配置」，不存图片文件。
+    #   avatar_style  用哪套素材（dicebear 的 avataaars / open-peeps / personas）
+    #   avatar_config 该风格下的选项，如 {"top": "shortFlat", "skinColor": ["edb98a"]}
+    # 为什么不存图片：几百字节 vs 几十 KB；换风格/换主题能重渲染；
+    # 不产生文件存储与清理问题。渲染在前端做（frontend/src/utils/avatar.js）。
+    avatar_style = models.CharField(
+        max_length=24, blank=True, default='avataaars', verbose_name='头像风格')
+    avatar_config = models.JSONField(
+        default=dict, blank=True, verbose_name='头像配置')
+
     history = HistoricalRecords()
 
     # 例外说明：用户表沿用 Django 自带的 date_joined 作为创建时间，

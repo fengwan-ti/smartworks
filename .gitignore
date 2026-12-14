@@ -64,3 +64,7 @@ frontend/.jscheck/
 # 本地二进制（cloudflared 等），不入库
 bin/
 *.exe
+
+# pytest 在受限环境把缓存目录建在 cwd 下
+pytest-cache-files-*/
+.pytest_cache/

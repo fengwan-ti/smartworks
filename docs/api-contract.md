@@ -527,3 +527,74 @@ md_workstation.agv_load_point → lg_road_node.code（必须是 type=dock）
 | W1 | 初版建立 | A | 全员 |
 | W1 | 修正：产品族归 masterdata（A 维护），process 不再建 pr_product_family | A | B |
 | W4 | 补登记 equipment 的 8 个自定义动作（含 `/equipments/available/`）；`/available/` 返回改为扁平结构，`changeover_minutes` 为 `setup_minutes` 的出口别名；`cutting`/`inspection` 空数组属正确结果 | D | B、C |
+
+---
+
+## 2.13 equipment 新增（D 交付，W7，待随 PR #3 合并）
+
+来源：D 的《接口与表变更清单-W7.md》，这里照抄口径，不改字段名。
+
+| 方法 | 路径 | 用途 | 错误码 |
+|---|---|---|---|
+| GET | `/api/v1/equipment/status-logs/` | 运行状态流水列表（按设备/日期/状态筛） | 14314 |
+| POST | `/api/v1/equipment/status-logs/` | 开一段新状态，自动收口上一段 | 14311 / 14312 / 14314 |
+| POST | `/api/v1/equipment/status-logs/{id}/close/` | 手动结束某段（补录用） | 14313 |
+| GET | `/api/v1/equipment/oee-records/` | OEE 日快照列表 | 14221 |
+| POST | `/api/v1/equipment/oee-records/compute/` | 按日重算，幂等（同日覆盖） | 14221 / 14222 / 14314 |
+| GET | `/api/v1/equipment/oee/summary/` | OEE 汇总（逐设备行 + 时间加权整体值） | 14221 / 14222 |
+| GET | `/api/v1/equipment/equipments/{id}/tool-life/` | 单台刀具寿命（只读，不开单） | 14314 |
+| POST | `/api/v1/equipment/equipments/tool-life-scan/` | 批量扫描并按需开换刀工单 | — |
+
+`POST /status-logs/` 请求样例：
+
+```json
+{ "equipment": 3, "run_status": "down", "stop_reason": "fault", "remark": "主轴异响" }
+```
+
+`GET /oee/summary/?stat_date=2026-11-30&days=7` 返回结构：
+
+```json
+{ "stat_date": "2026-11-30", "days": 7,
+  "overall": { "availability": 0.898, "performance": 0.765, "quality": 0.948,
+               "oee": 0.652, "planned_minutes": 20160, "run_minutes": 18105 },
+  "rows": [ { "equipment_code": "EQ-CNC", "equipment_name": "数控车床",
+              "oee": 0.772, "availability": 0.91, "performance": 0.85,
+              "quality": 0.99, "planned_minutes": 2880,
+              "output_qty": 960, "good_qty": 950 } ] }
+```
+
+### 三条口径决定（答辩会被问）
+
+| 问题 | 结论 |
+|---|---|
+| `off` 算不算计划时间 | **不算**。算了会让全厂 OEE 随订单饱满度漂移 |
+| `planned=0` 时返回什么 | **返回 0**，不返回 100%。没生产就没有 OEE，不能让它满分污染加权 |
+| 性能率 P 能超过 100% 吗 | **能**，且**只告警不截断**。超过就是数据错（产量归错设备/理想产能填小），截断会把错藏起来 |
+
+---
+
+## 2.14 既有接口的参数扩展（B 交付，W8，待随 opt-algorithms 合并）
+
+B 的做法是**只扩参数、不新增路径**，所以对既有调用方零破坏。
+
+| 方法 | 路径 | 新增参数 / 返回字段 | 错误码 |
+|---|---|---|---|
+| POST | `/api/v1/planning/schedule-plans/run/` | `solver=rule\|cpsat`、`time_limit`、`std_hours_scale`、`demand_scale` | 沿用 12004 / 12020 |
+| POST | `/api/v1/planning/work-orders/{id}/auto-assign/` | `strategy=greedy\|cpsat` | 沿用 12004 / 12017 / 12025 |
+| POST | `/api/v1/order/forecasts/run/` | `model=auto\|ensemble` | 沿用 19401 / 19402 / 19403 |
+| GET | `/api/v1/logistics/road-network/shortest-path/` | `algorithm=dijkstra\|astar` | 沿用 14502 / 14602 / 12004 |
+| POST/GET | `/api/v1/logistics/agv-schedule/` | `solver=greedy\|cpsat`、`time_limit` | 沿用 14505 / 14506 |
+| GET | `/api/v1/planning/schedule-plans/{id}/gantt/` | 返回增加 `equipment_id` | — |
+| GET | `/api/v1/equipment/monitor/overview/` | 返回增加 `ml_prediction`（无模型为 null） | — |
+| POST | `/api/v1/quality/vision/detect/` | 返回增加 `backend`（cv / onnx） | 沿用 13090 / 13091 |
+
+**新增管理命令**（不算 HTTP 接口）：`benchmark_schedule`、`sensitivity_analysis`、
+`train_equipment_model`、`seed_w7_oee`、`check_tool_life`、`seed_c_menus`。
+
+> ⚠️ **依赖提醒**：B 的 CP-SAT 用 `try/except` 包了 ortools，没装时**不报错、静默回退**规则版
+> （返回 `reason: ortools_not_installed`）。所以 `requirements.txt` 必须写死
+> `ortools / scikit-learn / joblib`（已在 `615b7bd` 补上），否则演示时点「CP-SAT 优化」
+> 实际跑的是规则版。
+
+
+<!-- 2026-12-14 补：以下三节由 A 按 D/B 的交接单追加，条款照他们的清单抄，不改口径 -->

@@ -493,3 +493,84 @@ A 先建 4 张共享表的原因：D 的成品单据要外键引用 Batch / Ware
 | 维修工单 maintenance_order.status | draft → assigned → in_progress → done |
 | AGV status | idle → busy → charging → offline |
 | 设备状态 equipment_status_log.status | normal → wearing → abnormal |
+
+---
+
+## 四、W7 新增两表与口径更正（2026-12-14，A 核对后补）
+
+### 4.0 先更正三处与实现不一致的地方
+
+核对 D 的实现代码后发现，本文件此前有几处描述与真实表结构/状态机不符。
+**保留更正记录比悄悄改掉更有用** —— 评委会拿 ER 图对照代码，对不上就是硬伤。
+
+| 位置 | 原来写的 | 实际实现 | 影响 |
+|---|---|---|---|
+| `eq_equipment_status_log` 的字段 | `status(normal/wearing/abnormal)、confidence、features…` | **`run_status`（run/setup/down/idle/off）+ `stop_reason` + `started_at/ended_at` + `duration_minutes` + `source` + `alarm_id`** | **语义都不同**：原来写的是「设备健康三态历史」，实际是「运行状态分段流水」。三态是 `eq_equipment.status` 的当前值，历史靠 alarm 与 state 识别结果，不是这张表 |
+| `maintenance_order.status` | `draft → assigned → in_progress → done` | **`created → assigned → repairing → done`（异常 cancelled）** | 状态名对不上，前端按旧名判断会失效 |
+| `AGV status` | `idle → busy → charging → offline` | **`idle / running / charging / maintenance`** | 同上 |
+| `库存单据 status` | `draft → confirmed → done` | **`draft → confirmed`（异常 cancelled）** | 没有 done 这个态 |
+
+> 这三处都不影响功能，但**影响文档可信度**。以后改状态机请同步改本文件。
+
+### 4.1 eq_equipment_status_log 设备运行状态流水（新建）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | bigint PK | — |
+| equipment_id | bigint FK → eq_equipment | 哪台设备 |
+| run_status | varchar(16) | `run / setup / down / idle / off` |
+| stop_reason | varchar(16) | `fault / tool_wear / material / changeover / no_order / manpower / other` |
+| started_at | datetime | 本段开始 |
+| ended_at | datetime NULL | **为空 = 当前正在这一段** |
+| duration_minutes | int NULL | 段时长；跨天时按交集切到当天 |
+| source | varchar(16) | `manual / sensor / alarm / system` |
+| alarm_id | bigint NULL FK → eq_alarm | 由告警触发的段 |
+| remark | varchar(255) | — |
+| is_active / created_at | — | — |
+
+**约束**：部分唯一索引 `uk_statuslog_open_per_eq`（`condition: ended_at IS NULL`），
+保证一台设备同一时刻只有一条未结束段；切换状态时先关旧段、再开新段。
+
+### 4.2 eq_oee_record OEE 日快照（新建）
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| id | bigint PK | — |
+| equipment_id | bigint FK → eq_equipment | 哪台设备 |
+| stat_date | date | 统计日 |
+| planned_minutes / run_minutes / setup_minutes / down_minutes / idle_minutes | int | 时间账本（OEE 的 A 就靠它算） |
+| output_qty / good_qty | decimal(12,3) | 产出与良品（P 与 Q 靠它算） |
+| ideal_capacity_per_hour | decimal(12,3) | 理想产能 |
+| availability / performance / quality / oee | decimal(6,4) | 三率与综合值 |
+| is_active / created_at / updated_at | — | — |
+
+**约束**：`UNIQUE (equipment_id, stat_date)` —— 按日重算幂等，不会越算越多。
+
+### 4.3 字段变更（3 处）
+
+| 表 | 字段 | 类型 | 说明 |
+|---|---|---|---|
+| eq_equipment | tool_life_hours | decimal(8,2) default 0 | 刀具额定寿命（小时），0 = 不跟踪 |
+| eq_equipment | last_tool_change_at | datetime NULL | 上次换刀时间，换刀工单完工时回填，作为累计起点 |
+| eq_maintenance_order | is_tool_change | bool default false | 区分「修故障」与「按寿命换刀」 |
+
+**迁移**：`0005_equipmentstatuslog_oeerecord.py`、`0006_equipment_last_tool_change_at_and_more.py`
+
+### 4.4 两张表的 OEE 计算口径（写在这里，免得每次都要翻代码）
+
+```
+A 可用率 = run_minutes / planned_minutes        # off 不计入 planned
+P 性能率 = output_qty / (ideal_capacity_per_hour × run_minutes / 60)
+Q 质量率 = good_qty / output_qty
+OEE     = A × P × Q
+```
+
+三条硬口径：
+
+1. **`off` 不算计划时间** —— 否则全厂 OEE 随订单饱满度漂移（没排产时分母变大，OEE 假性变低）。
+2. **`planned=0` 返回 0，不返回 100%** —— 没生产就没有 OEE，不能让它满分污染加权平均。
+3. **P > 1 只告警、不截断** —— 超过 100% 说明数据错（产量归错设备/理想产能填小），截断会把错藏起来。
+
+> 已知局限：报工表当初没有设备字段，产量是按 `step_type` + 当天运行分钟占比**近似归集**。
+> B 已确认 `pl_work_order_operation.equipment_id` 存在，`dw3` 与 main 合并后可改成按设备实测。
+

@@ -30,3 +30,19 @@ statsmodels>=0.14
 
 # 答辩材料自动化：scripts/insert_screenshots.py 用 python-pptx 往答辩 PPT 里插图
 python-pptx>=1.0
+
+# ---- 优化算法上位替代（B，2026-12-08 起）----
+# 为什么必须显式写进来：
+#   B 的 optimization.py / agv_optimization.py 用 try/except 包了 ortools，
+#   没装时不报错，而是静默回退到规则版（返回 reason=ortools_not_installed）。
+#   演示时点「CP-SAT 优化」看起来正常，实际跑的是规则版 —— 这种「静默降级」
+#   比直接崩溃更难发现。所以依赖必须写死在这里。
+ortools>=9.10            # CP-SAT：排产优化 + AGV 分配排序
+scikit-learn>=1.5        # 设备三态 RandomForest（ml_monitor.py）
+joblib>=1.4              # 模型文件读写（data/models/*.joblib）
+
+# ONNX 推理适配器（algorithms/vision/backend.py）—— 可选：
+# 目前仓库没有训练好的权重，默认走传统 CV；要试深度学习再取消注释。
+# 体积较大（约 200MB），装不上不影响任何现有功能。
+# onnxruntime>=1.18
+
