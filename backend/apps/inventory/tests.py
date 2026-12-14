@@ -117,6 +117,29 @@ class OutboundTests(InventoryBase):
         self.assertEqual(resp.status_code, 400)
         self.assertEqual(resp.json()['code'], 13023)
 
+    def test_list_filter_by_created_at_range(self):
+        """D 的 AGV 按天批量拉单：created_at_after / created_at_before 过滤。"""
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        self._create_outbound()
+        today = timezone.localdate()
+
+        resp = self.client.get('/api/v1/inventory/outbounds/', {
+            'created_at_after': today.isoformat(),
+            'created_at_before': today.isoformat(),
+        })
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(resp.json()['data']['count'], 1)
+
+        past = (today - timedelta(days=30)).isoformat()
+        resp = self.client.get('/api/v1/inventory/outbounds/', {
+            'created_at_after': past,
+            'created_at_before': past,
+        })
+        self.assertEqual(resp.json()['data']['count'], 0)
+
 
 class TakingTests(InventoryBase):
     def setUp(self):
