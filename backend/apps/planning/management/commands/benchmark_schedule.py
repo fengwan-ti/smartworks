@@ -53,13 +53,21 @@ class Command(BaseCommand):
             ('cpsat', opt_kpi, opt_ms, opt_errors),
         ]
         self.stdout.write('')
-        self.stdout.write('| 求解器 | makespan(h) | 准时率 | 换型 | 设备 | 耗时(ms) | 校验 |')
-        self.stdout.write('|---|---|---|---|---|---|---|')
+        self.stdout.write('| 求解器 | makespan(h) | 准时率 | 换型 | 设备 | 耗时(ms) | solver | 校验 |')
+        self.stdout.write('|---|---|---|---|---|---|---|---|')
         for name, kpi, ms, errors in rows:
             self.stdout.write(
                 f"| {name} | {kpi.get('makespan_hours')} | {kpi.get('on_time_rate')}% | "
                 f"{kpi.get('changeover_count')} | {kpi.get('equipment_used')} | "
-                f"{ms:.1f} | {'OK' if not errors else 'FAIL'} |")
+                f"{ms:.1f} | {kpi.get('solver', 'rule')} | {'OK' if not errors else 'FAIL'} |")
+        self.stdout.write('')
+        self.stdout.write('| 求解器 | 状态 | 目标值 | 下界 | solver用时(s) |')
+        self.stdout.write('|---|---|---|---|---|')
+        for name, kpi, ms, errors in rows:
+            info = kpi.get('solver_info') or {}
+            self.stdout.write(
+                f"| {name} | {info.get('status', '-')} | {info.get('objective', '-')} | "
+                f"{info.get('best_bound', '-')} | {info.get('wall_time_s', '-')} |")
         if rule_errors:
             self.stdout.write('rule errors: ' + '; '.join(rule_errors))
         if opt_errors:
