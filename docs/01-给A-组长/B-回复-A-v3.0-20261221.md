@@ -37,7 +37,7 @@ cd backend
 ortools>=9.10
 scikit-learn>=1.5
 joblib>=1.4
-# onnxruntime>=1.18   # 目前注释：没有训练权重
+onnxruntime>=1.18    # 适配器已写进 requirements；当前无训练权重，默认仍走 LR/传统 CV
 ```
 
 本机已安装并跑通：`ortools 9.15.6755`、`scikit-learn 1.10.0`、`joblib 1.6.0`。
@@ -64,3 +64,4 @@ joblib>=1.4
 - 3 个页面选择（设备台账/AGV台账用 D、库龄用 A、OEE 用 D）是 A/D 的前端合并决策，B 不覆盖；
 - 启动统一 `3-启动系统.bat`（5173+8000），B 不启用 8090；
 - `walk_main_chain.py` 26/26 是 A 的联调成果，B 不需要重复造。
+
