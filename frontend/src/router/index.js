@@ -72,6 +72,108 @@ const routes = [
         meta: { title: '员工技能' }
       },
       {
+        path: 'production/wip',
+        name: 'production-wip',
+        component: () => import('@/views/production/WipBoard.vue'),
+        meta: { title: '在制品看板' }
+      },
+      {
+        path: 'production/reports',
+        name: 'production-reports',
+        component: () => import('@/views/production/ReportList.vue'),
+        meta: { title: '报工记录' }
+      },
+      {
+        path: 'production/mobile-report',
+        name: 'production-mobile',
+        component: () => import('@/views/production/MobileReport.vue'),
+        meta: { title: '移动报工' }
+      },
+      {
+        path: 'production/anomalies',
+        name: 'production-anomalies',
+        component: () => import('@/views/production/AnomalyList.vue'),
+        meta: { title: '异常记录' }
+      },
+      {
+        path: 'production/trace',
+        name: 'production-trace',
+        component: () => import('@/views/production/Traceability.vue'),
+        meta: { title: '批次追溯' }
+      },
+      {
+        path: 'quality/inspections',
+        name: 'quality-inspections',
+        component: () => import('@/views/quality/InspectionList.vue'),
+        meta: { title: '检验单' }
+      },
+      {
+        path: 'quality/defects',
+        name: 'quality-defects',
+        component: () => import('@/views/quality/DefectList.vue'),
+        meta: { title: '缺陷记录' }
+      },
+      {
+        path: 'quality/vision',
+        name: 'quality-vision',
+        component: () => import('@/views/quality/VisionWorkbench.vue'),
+        meta: { title: '视觉检测' }
+      },
+      {
+        path: 'quality/spc',
+        name: 'quality-spc',
+        component: () => import('@/views/quality/SpcBoard.vue'),
+        meta: { title: 'SPC 控制图' }
+      },
+      {
+        path: 'quality/standards',
+        name: 'quality-standards',
+        component: () => import('@/views/quality/StandardList.vue'),
+        meta: { title: '质量标准' }
+      },
+      {
+        path: 'inventory/warehouses',
+        name: 'inventory-warehouses',
+        component: () => import('@/views/inventory/WarehouseList.vue'),
+        meta: { title: '仓库管理' }
+      },
+      {
+        path: 'inventory/locations',
+        name: 'inventory-locations',
+        component: () => import('@/views/inventory/LocationList.vue'),
+        meta: { title: '库位管理' }
+      },
+      {
+        path: 'inventory/inbounds',
+        name: 'inventory-inbounds',
+        component: () => import('@/views/inventory/InboundList.vue'),
+        meta: { title: '入库单' }
+      },
+      {
+        path: 'inventory/outbounds',
+        name: 'inventory-outbounds',
+        component: () => import('@/views/inventory/OutboundList.vue'),
+        meta: { title: '出库单' }
+      },
+      {
+        path: 'inventory/ledger',
+        name: 'inventory-ledger',
+        component: () => import('@/views/inventory/StockLedger.vue'),
+        meta: { title: '库存台账' }
+      },
+      {
+        path: 'inventory/transactions',
+        name: 'inventory-transactions',
+        component: () => import('@/views/inventory/TransactionList.vue'),
+        meta: { title: '出入库流水' }
+      },
+      {
+        path: 'inventory/stock-taking',
+        name: 'inventory-stock-taking',
+        component: () => import('@/views/inventory/StockTakingList.vue'),
+        meta: { title: '库存盘点' }
+      },
+      {
         path: 'masterdata/products',
         name: 'masterdata-products',
         component: () => import('@/views/masterdata/ProductList.vue'),
@@ -172,24 +274,63 @@ const routes = [
         component: () => import('@/views/logistics/SchedulePlan.vue'),
         meta: { title: '调度工作台' }
       },
-      // 以下为尚未实现的页面，统一走占位组件。菜单树已通，页面按周次补齐。
-      // 已实现的路径**必须**从这里删掉，否则同名路由会冲突（后注册的覆盖前面的）。
-      ...['masterdata/materials|物料管理',
-        'masterdata/workshops|车间工位',
-        'equipment/list|设备台账',
-        'equipment/oee|OEE 分析',
-        'logistics/agvs|AGV 台账',
-        'logistics/tasks|搬运任务',
-        'inventory/finished-in|成品入库',
-        'inventory/aging|库龄分析'].map((item) => {
-        const [path, title] = item.split('|')
-        return {
-          path,
-          name: path.replaceAll('/', '-'),
-          component: () => import('@/views/common/Placeholder.vue'),
-          meta: { title }
-        }
-      })
+      // ---- 2026-11-30 补齐的 8 个页面（原本是占位）----
+      {
+        path: 'masterdata/materials',
+        name: 'masterdata-materials',
+        component: () => import('@/views/masterdata/MaterialList.vue'),
+        meta: { title: '物料管理' }
+      },
+      {
+        path: 'masterdata/workshops',
+        name: 'masterdata-workshops',
+        component: () => import('@/views/masterdata/WorkstationList.vue'),
+        meta: { title: '车间工位' }
+      },
+      {
+        path: 'equipment/list',
+        name: 'equipment-list',
+        component: () => import('@/views/equipment/EquipmentList.vue'),
+        meta: { title: '设备台账' }
+      },
+      {
+        path: 'equipment/oee',
+        name: 'equipment-oee',
+        component: () => import('@/views/equipment/OeeBoard.vue'),
+        meta: { title: 'OEE 分析' }
+      },
+      {
+        path: 'logistics/agvs',
+        name: 'logistics-agvs',
+        component: () => import('@/views/logistics/AgvList.vue'),
+        meta: { title: 'AGV 台账' }
+      },
+      {
+        path: 'logistics/tasks',
+        name: 'logistics-tasks',
+        component: () => import('@/views/logistics/TaskList.vue'),
+        meta: { title: '搬运任务' }
+      },
+      {
+        path: 'inventory/finished-in',
+        name: 'inventory-finished-in',
+        component: () => import('@/views/inventory/FinishedInboundList.vue'),
+        meta: { title: '成品入库' }
+      },
+      {
+        path: 'inventory/aging',
+        name: 'inventory-aging',
+        component: () => import('@/views/inventory/StockAging.vue'),
+        meta: { title: '库龄分析' }
+      },
+      // 个人中心：不进侧边栏菜单，从右上角账号下拉进入
+      // 理由：改头像/改密码是「个人」动作，不是业务模块，放菜单里反而占一行
+      {
+        path: 'system/profile',
+        name: 'system-profile',
+        component: () => import('@/views/system/Profile.vue'),
+        meta: { title: '个人中心' }
+      }
     ]
   },
   {

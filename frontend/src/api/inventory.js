@@ -102,3 +102,25 @@ export function confirmStockTaking(id) {
   // 确认后按差异写 adjust 流水
   return request.post(`/inventory/stock-takings/${id}/confirm/`)
 }
+
+// ---------------- 成品仓（D 的 urls_finished） ----------------
+export function listFinishedInbounds(params) {
+  return request.get('/inventory/finished-inbounds/', { params })
+}
+export function createFinishedInbound(data) {
+  return request.post('/inventory/finished-inbounds/', data)
+}
+export function confirmFinishedInbound(id) {
+  return request.post(`/inventory/finished-inbounds/${id}/confirm/`)
+}
+export function listShipments(params) {
+  return request.get('/inventory/shipments/', { params })
+}
+
+// ---------------- 库龄与周转 ----------------
+export function stockAging(params) {
+  return request.get('/inventory/stock-aging/', { params })
+}
+export function inventoryTurnover(params) {
+  return request.get('/inventory/turnover/', { params })
+}

@@ -33,7 +33,7 @@ cd SmartWorks\backend
 | core | `core_` | `core_user` |
 | masterdata | `md_` | `md_product` |
 | process | `pr_` | `pr_route` |
-| order | `so_` | `so_sales_order` |
+| order | `or_` | `or_sales_order` |
 | planning | `pl_` | `pl_schedule_plan` |
 | inventory | `in_` | `in_batch` |
 | production | `mo_` | `mo_work_order` |
@@ -160,3 +160,42 @@ core.OperationLog  （表 core_operation_log）
 演示账号：`demo` / `demo123`（超管），用 `manage.py init_demo` 创建。
 
 > 与 `admin` 分开的原因：答辩演示用 `demo`，万一误操作不影响管理账号。
+
+---
+
+## 六、合并后的例外清单（2026-11-30 补充）
+
+### 6.1 order 应用前缀由 so_ 改为 or_
+
+B 的 6 张订单表已按 or_ 建好并落库（or_sales_order、or_mps、
+or_mps_detail、or_order_item、or_demand_forecast、or_material_requirement），
+且被 serializer、前端、脚本多处引用。
+
+**处理：规范与实现对齐，统一为 or_**（check_schema 的 APP_PREFIX 同步修改）。
+不改表名的理由：6 张表重命名只增加迁移与引用风险，不增加任何业务价值。
+
+### 6.2 例外声明情况
+
+合并后 check_schema 的检查面从 28 个模型扩到 **68 个模型**，
+新暴露 68 条违规，全部集中在 B/C/D 的表上。
+
+处理方式是**逐个在模型上显式声明 schema_exempt 并写一行理由**，不靠口头豁免：
+
+| 类型 | 涉及模型（示例） | 豁免项 | 理由 |
+|---|---|---|---|
+| 明细行 | OrderItem、BomItem、RouteStep、MpsDetail、SchedulePlanDetail、WorkOrderOperation、InspectionRecord | code/name/is_active/created_at | 挂在主表上，由 (主表, 序号) 唯一确定，无独立业务编码 |
+| 关联表 | ChangeoverMatrix | code/name/is_active | 「产品 A × 产品 B」的矩阵，主键即业务标识 |
+| 计算产物 | DemandForecast、MaterialRequirement | code/name/is_active/created_at | 预测/齐套的展开结果，不是独立单据 |
+| 时序数据 | SensorReading | code/name/is_active | 每行一个采样点（4.9 万条），没有业务编码 |
+| 用 status 表达状态 | WorkOrder、Alarm、MaintenanceOrder、TransportTask、SalesOrder、Mps、SchedulePlan | is_active | 生命周期由 status 字段表达，再加 is_active 会与状态机冲突 |
+| 配置项 | AlgorithmParam | code/name/is_active/created_at | 键值对配置，无独立业务编码 |
+
+**当前结果：68 个模型，0 条违规。**
+
+### 6.3 数字类字段的一处规则修正
+
+count 从「数量关键词」里移除。
+理由：*_count 是**计数**（件数、台数、次数），本质是整数，
+用 IntegerField 是正确的；此前把它当数量要求 decimal(12,3) 属误报
+（实测 D 的 lg_agv_schedule_plan.task_count / agv_count 被误判）。
+真正的数量字段仍要求 qty / quantity / stock 三类关键词 + decimal(12,3)。

@@ -60,3 +60,10 @@ pip-*
 
 # 训练产物：用 manage.py train_equipment_model 重新生成
 data/models/*.joblib
+
+# 前端语法检查的临时产物（scripts/check_js_syntax.py 生成）
+frontend/.jscheck/
+
+# pytest 在受限环境把缓存目录建在 cwd 下
+pytest-cache-files-*/
+.pytest_cache/

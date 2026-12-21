@@ -36,6 +36,13 @@
         <span class="layout-title">{{ route.meta.title || '' }}</span>
         <el-dropdown @command="onCommand">
           <span class="layout-user">
+            <AvatarView
+              v-if="userStore.user"
+              :style-key="userStore.user.avatar_style || 'avataaars'"
+              :config="userStore.user.avatar_config || {}"
+              :size="26"
+              class="layout-avatar"
+            />
             {{ userStore.displayName }}
             <el-icon><ArrowDown /></el-icon>
           </span>
@@ -60,6 +67,7 @@ import { computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/store/user'
+import AvatarView from '@/components/AvatarView.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -84,8 +92,8 @@ async function onCommand(command) {
     await userStore.logout()
     ElMessage.success('已退出登录')
     router.push('/login')
-  } else {
-    ElMessage.info('个人信息页待开发')
+  } else if (command === 'profile') {
+    router.push('/system/profile')
   }
 }
 </script>
@@ -120,6 +128,9 @@ async function onCommand(command) {
   font-size: 15px;
   font-weight: 600;
   color: var(--sw-primary);
+}
+.layout-avatar {
+  margin-right: 6px;
 }
 .layout-user {
   cursor: pointer;

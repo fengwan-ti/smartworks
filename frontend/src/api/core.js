@@ -14,6 +14,15 @@ export function fetchMe() {
   return request.get('/core/me/')
 }
 
+/**
+ * 保存当前用户的头像 / 密码。
+ * 走 /core/me/ 而不是 users/{id}/：改自己的东西不需要 system:user 权限码，
+ * 而且天然只能改自己（操作工也要能改自己头像）。
+ */
+export function saveMe(data) {
+  return request.post('/core/me/', data)
+}
+
 // ---------------- 数据字典 ----------------
 export function fetchDicts(dictType) {
   return request.get('/core/dicts/', { params: { dict_type: dictType, page_size: 200 } })

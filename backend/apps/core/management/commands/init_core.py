@@ -40,6 +40,32 @@ MENUS = [
      'Bell', 96, 'system'),
     # 人员技能（A 负责，B 的排产派工校验要用）
     ('planning', '计划管理', 'dir', '/planning', 'DataLine', 60, None, ''),
+    # ---- 生产执行（C）。页面早就在仓库里，但一直没注册菜单，界面上看不见 ----
+    ('production', '生产执行', 'dir', '/production', 'Operation', 65, None, ''),
+    ('production_wip', '在制品看板', 'menu', '/production/wip',
+     'Files', 66, 'production', 'production:wip'),
+    ('production_report', '报工记录', 'menu', '/production/reports',
+     'EditPen', 67, 'production', 'production:report'),
+    ('production_mobile', '移动报工', 'menu', '/production/mobile-report',
+     'Iphone', 68, 'production', 'production:mobile'),
+    ('production_anomaly', '异常记录', 'menu', '/production/anomalies',
+     'WarningFilled', 69, 'production', 'production:anomaly'),
+    ('production_trace', '批次追溯', 'menu', '/production/traceability',
+     'Connection', 70, 'production', 'production:trace'),
+
+    # ---- 质量管理（C）。任务 4/5 的唯一界面入口就在这里 ----
+    ('quality', '质量管理', 'dir', '/quality', 'Stamp', 72, None, ''),
+    ('quality_vision', '视觉检测', 'menu', '/quality/vision',
+     'Camera', 73, 'quality', 'quality:vision'),
+    ('quality_inspection', '检验单', 'menu', '/quality/inspections',
+     'DocumentChecked', 74, 'quality', 'quality:inspection'),
+    ('quality_defect', '缺陷记录', 'menu', '/quality/defects',
+     'CircleClose', 75, 'quality', 'quality:defect'),
+    ('quality_spc', 'SPC 控制图', 'menu', '/quality/spc',
+     'TrendCharts', 76, 'quality', 'quality:spc'),
+    ('quality_standard', '质量标准', 'menu', '/quality/standards',
+     'List', 77, 'quality', 'quality:standard'),
+
     ('planning_skill', '员工技能', 'menu', '/planning/skills',
      'UserFilled', 61, 'planning', 'planning:skill'),
     ('planning_schedule', '排产甘特', 'menu', '/planning/schedule',
@@ -97,12 +123,44 @@ MENUS = [
      'Position', 44, 'logistics', 'logistics:path'),
 
     # ---- 仓储管理（C 管原料、D 管成品；父菜单由 A 维护）----
+    # code 与 path 一律与 C 的 seed_c_menus.py 对齐（2026-12-14 归一）：
+    # 否则两边各插一套「同路径不同 code」的菜单，侧边栏会出现两条一样的入口。
     ('inventory', '仓储管理', 'dir', '/inventory', 'Box', 50, None, ''),
+    ('inventory_warehouse', '仓库管理', 'menu', '/inventory/warehouses',
+     'House', 51, 'inventory', 'inventory:warehouse'),
+    ('inventory_location', '库位管理', 'menu', '/inventory/locations',
+     'Grid', 52, 'inventory', 'inventory:location'),
+    ('inventory_inbound', '入库单', 'menu', '/inventory/inbounds',
+     'Download', 53, 'inventory', 'inventory:inbound'),
+    ('inventory_outbound', '出库单', 'menu', '/inventory/outbounds',
+     'Upload', 54, 'inventory', 'inventory:outbound'),
+    # 库存台账：C 的页面是 /inventory/stock（她的 17 页之一），
+    # 旧路径 /inventory/ledger 也是我早期那版，两套并存时以 C 的为准
+    ('inventory_stock', '库存台账', 'menu', '/inventory/stock',
+     'Notebook', 55, 'inventory', 'inventory:stock'),
+    ('inventory_transaction', '出入库流水', 'menu', '/inventory/transactions',
+     'Sort', 56, 'inventory', 'inventory:transaction'),
+    # 盘点的旧路径是 stock-taking（单数），C 的页面是 stock-takings（复数）
+    ('inventory_taking', '库存盘点', 'menu', '/inventory/stock-takings',
+     'Finished', 57, 'inventory', 'inventory:taking'),
     ('inventory_finished_in', '成品入库', 'menu', '/inventory/finished-in',
-     'Download', 51, 'inventory', 'inventory:finished-in'),
+     'Download', 58, 'inventory', 'inventory:finished-in'),
     ('inventory_aging', '库龄分析', 'menu', '/inventory/aging',
-     'Calendar', 52, 'inventory', 'inventory:aging'),
+     'Calendar', 59, 'inventory', 'inventory:aging'),
 ]
+
+# 旧的菜单 code -> 新 code（2026-12-14 与 C 的 seed_c_menus 对齐时改的名）
+# 处理顺序很重要：先把库里旧 code 改名，再走 MENUS 的 upsert，
+# 否则 get_or_create 会按新 code 再插一条，变成两套菜单。
+LEGACY_MENU_CODES = {
+    'inv_warehouse': 'inventory_warehouse',
+    'inv_location': 'inventory_location',
+    'inv_inbound': 'inventory_inbound',
+    'inv_outbound': 'inventory_outbound',
+    'inv_ledger': 'inventory_stock',
+    'inv_txn': 'inventory_transaction',
+    'inv_taking': 'inventory_taking',
+}
 
 DICTS = [
     ('work_order_status', 'draft', '草稿', 1),
@@ -163,22 +221,50 @@ class Command(BaseCommand):
         Shift.objects.get_or_create(code='MID', defaults={
             'name': '中班', 'start_time': '16:00', 'end_time': '00:00'})
 
+        # 旧 code 先改名（幂等）：只在新 code 还不存在时改，避免覆盖已有记录
+        renamed = 0
+        for old_code, new_code in LEGACY_MENU_CODES.items():
+            if (Menu.objects.filter(code=old_code).exists()
+                    and not Menu.objects.filter(code=new_code).exists()):
+                Menu.objects.filter(code=old_code).update(code=new_code)
+                renamed += 1
+        if renamed:
+            self.stdout.write('  菜单 code 归一：改名 %d 条（与 C 的 seed_c_menus 对齐）'
+                              % renamed)
+
         menu_map = {}
         for row in MENUS:
             code, name, mtype, path, icon, sort, parent = row[:7]
             perm = row[7] if len(row) > 7 else ''
+            parent_obj = menu_map.get(parent)
             menu, created = Menu.objects.get_or_create(
                 code=code,
                 defaults={
                     'name': name, 'menu_type': mtype, 'path': path, 'icon': icon,
-                    'sort': sort, 'parent': menu_map.get(parent),
+                    'sort': sort, 'parent': parent_obj,
                     'permission_code': perm,
                 },
             )
-            # 已存在的菜单补齐 permission_code（可重复执行）
-            if not created and perm and menu.permission_code != perm:
-                menu.permission_code = perm
-                menu.save(update_fields=['permission_code'])
+            # 已存在的菜单也要跟着 MENUS 更新。
+            # 为什么改这里：原来只补 permission_code，导致「改了 MENUS 里的 path
+            # 却不生效，界面仍指向旧页面」—— 这类问题不报错，只是点进去白屏。
+            if not created:
+                changed = []
+                for field, val in (('name', name), ('menu_type', mtype),
+                                   ('path', path), ('icon', icon), ('sort', sort)):
+                    if val not in (None, '') and getattr(menu, field) != val:
+                        setattr(menu, field, val)
+                        changed.append(field)
+                if perm and menu.permission_code != perm:
+                    menu.permission_code = perm
+                    changed.append('permission_code')
+                want_parent = parent_obj.id if parent_obj else None
+                if menu.parent_id != want_parent:
+                    menu.parent_id = want_parent
+                    changed.append('parent')
+                if changed:
+                    menu.save(update_fields=changed)
+                    self.stdout.write('  更新菜单 %-24s %s' % (code, ','.join(changed)))
             menu_map[code] = menu
 
         admin_role, _ = Role.objects.get_or_create(

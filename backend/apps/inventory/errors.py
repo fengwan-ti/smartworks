@@ -23,6 +23,7 @@ class E:
     NO_AVAILABLE_BATCH = 13021        # 物料没有可用批次
     BATCH_QTY_INSUFFICIENT = 13022    # 批次可用量不足
     WORK_ORDER_REQUIRED = 13023       # 按工单领料必须带 work_order_id
+    BOM_NOT_FOUND = 13024             # 产品没有启用的 BOM，无法自动领料
 
     # ---- 盘点 13030-13039 ----
     TAKING_NOT_CONFIRMABLE = 13030

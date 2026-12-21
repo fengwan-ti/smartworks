@@ -196,6 +196,8 @@ class TransportTask(models.Model):
     distance_mm 是派车时按距离矩阵算的**计划里程**，
     不是 GPS 实测；W6 做地图动画时用它画轨迹。
     """
+    # 规范例外（A 于 2026-11-30 声明）：搬运任务用 code 标识、用 status 表达 pending/assigned/done，不设 is_active
+    schema_exempt = ('name', 'is_active')
     code = models.CharField(max_length=32, unique=True, verbose_name='任务编号')
     task_type = models.CharField(
         max_length=16, choices=TransportTaskType.choices,
@@ -308,6 +310,8 @@ class SchedulePlan(models.Model):
     detail 存整个算法输出（每台车的序列、每段的里程与秒数），
     kpi 单独拎出来存，是为了列表页不用解析一大堆 JSON。
     """
+    # 规范例外（A 于 2026-11-30 声明）：AGV 调度方案用 code+status 表达，方案留档不需要 is_active
+    schema_exempt = ('name', 'is_active')
 
     class Status(models.TextChoices):
         DRAFT = 'draft', '仅预览'

@@ -1,97 +1,125 @@
-# 接口进度看板
+# 接口与功能进度看板
 
-> 更新方式：每完成一个模块，把对应行改为「已上线」并写上提交号。
 > 状态取值：⬜ 未开始 / 🟡 开发中 / ✅ 已上线 / ⛔ 已取消
-> 最近更新：2026-11-15（D 侧 W3/W4/W5 全部上线，合并 C 的 W4/W5）
+> **最近更新：2026-12-14**（重写：上一版停在 11-15，多数模块还写着「未开始」，与事实不符）
+> 本文件只描述 **main 分支** 上已经合入的东西。D 的 `dw3`、B 的 `opt-algorithms` 还没合，见第五节。
 
-## 一、模块级进度
+---
+
+## 一、模块级进度（main 分支实测）
+
+接口数来自 `/api/v1/` 下叶子路径统计（一个资源带 6 类方法算 1 条路径）。
 
 | 应用 | 负责人 | 接口数 | 状态 | 说明 |
 |---|---|---|---|---|
-| core | A | 24 | ✅ 已上线 | 登录、用户、角色、菜单、字典、日志、演示接口 |
-| masterdata | A | 18 | ✅ 已上线 | 产品族、产品、物料、客户、供应商、车间、工位 + 7 个 options |
-| process | B | 16 | ⬜ 未开始 | 工序模板、工艺路线、BOM、换型矩阵 |
-| order | B | 10 | ⬜ 未开始 | 销售订单 |
-| planning | A / B | 22 | ⬜ 未开始 | 人员技能（A）与排产（B） |
-| inventory | C / D | 18 | 🟡 部分上线 | D 的成品仓已上线（入库/发货/库龄/周转）；C 的原料仓未开始 |
-| production | C | 14 | ⬜ 未开始 | 工单执行、报工、追溯 |
-| quality | C | 12 | ⬜ 未开始 | 检验单、视觉检测结果 |
-| equipment | D | 18 | ✅ 已上线 | 台账 CRUD、能力矩阵、available 按工序找设备（扁平，含 B 排产要的 6 列）、step-types、传感器读数、监测总览、告警（扫描/确认/关闭/统计）、维修工单（派工/开工/完工）、点检计划与记录。未开始：OEE（W7） |
-| logistics | D | 27 | ✅ 已上线 | 路网导入/矩阵/体检/最短路、节点边 CRUD、AGV 台账与充能、搬运任务（领料派生/转序派生/**`from-legs` 批量派生**/派车/状态流转/**`cancel-by-work-order` 按工单撤销**）、**任务 1/2 调度 `agv-schedule`、方案留档 `schedule-plans`** |
-| analytics | A | 6 | ⬜ 未开始 | 看板聚合 |
-| algorithms | 共用 | 8 | 🟡 开发中 | 任务 3 算法层已完成，接口待 D 提供壳子 |
+| core | A | **49** | ✅ 已上线 | 登录、用户、角色、菜单、字典、日志、通知、部门、岗位；`/core/me/` 支持 GET/POST（**头像与改密码**） |
+| masterdata | A | **44** | ✅ 已上线 | 产品族、产品、物料、客户、供应商、车间、工位 + 7 个 options |
+| process | B | **35** | ✅ 已上线 | 工序模板、工艺路线、BOM（含损耗率）、换型矩阵、Excel 导入导出 |
+| order | B | **32** | ✅ 已上线 | 销售订单、MPS（含齐套检查）、需求预测（SARIMA，MAPE 2.49%） |
+| planning | A / B | **45** | ✅ 已上线 | 人员技能（A）+ 排产方案/工单/工序/派工（B） |
+| inventory | C / D | **77** | ✅ 已上线 | C 的原料仓（10 表、FIFO、盘点）+ D 的成品仓（入库/发货/库龄）+ **库存周转率与缺料预警**（W6 新增） |
+| production | C | **26** | ✅ 已上线 | 报工、在制品、异常、批次追溯（正查/反查/节点） |
+| quality | C | **42** | ✅ 已上线 | 检验单、缺陷、SPC（x̄±3σ / Cp / Cpk）、AQL 抽样、视觉检测（**T4 二分类模型已上线**）、缺陷定位 |
+| equipment | D | **66** | ✅ 已上线 | 台账、能力矩阵、step-types、传感器读数、监测总览、告警（扫描/确认/关闭/统计）、维修工单、点检 |
+| logistics | D | **49** | ✅ 已上线 | 路网导入/矩阵/体检/最短路、AGV 台账与充能、搬运任务（派生/派车/状态流转/联动撤销）、任务 1/2 调度、方案留档 |
+| analytics | A | **1** | ✅ 已上线 | 看板聚合（KPI 10 项 + 路网体检 + 任务进度 + **按角色待办卡片**） |
+| integration | — | 0 | ⬜ 预留 | 外部接入空壳 |
 
-合计约 184 个接口（含各模块的 options 与动作接口）。
+**合计 466 条业务接口**（其中动作类 148 条）。
 
-## 二、已上线的算法能力（可直接 import，不依赖接口）
+### 本轮（12-14）新增
 
-| 能力 | 位置 | 状态 | 单测 |
-|---|---|---|---|
-| **任务 3 路径规划** | `apps/algorithms/scheduling/path/` | ✅ 完成 | **14 个，全过** |
-| 任务 1 单 AGV 调度 | `apps/algorithms/scheduling/agv/` | ⬜ | — |
-| 任务 2 多 AGV 调度 | 同上 | ⬜ | — |
-| 任务 4 表面缺陷分类 | `apps/algorithms/vision/` | ⬜ | — |
-| 任务 5 物体识别 | 同上 | ⬜ | — |
-| 任务 6 设备状态监测 | `apps/algorithms/monitor/` | ⬜ | — |
-| 任务 7 订单预测 | `apps/algorithms/forecast/` | ⬜ | — |
+| 项 | 内容 |
+|---|---|
+| `POST /core/me/` | 保存自己的头像（`avatar_style` + `avatar_config`）与改密码；**不需要 system:user 权限码**，普通操作工也能用 |
+| `core_user.avatar_style / avatar_config` | 迁移 `core.0003`；只存配置不存图片 |
+| 库存周转率 / 缺料预警 | 合入 C 的 `24ccc62`：`GET /inventory/stock/turnover/`、`/inventory/stock/shortage/` |
+| 领料单按天过滤 | 合入 C 的 `79b97a8`：`?created_at_after=&created_at_before=` |
+| 视觉 T4 模型 | 合入 C 的 `model_t4.json` + `features.py`（12 手工特征 + 144 维 HOG + LR） |
 
-## 三、七项任务进度
+---
 
-| 任务 | 负责人 | 算法 | 接口 | 备注 |
+## 二、数据与页面规模
+
+| 指标 | 数值 | 统计方式 |
+|---|---|---|
+| 数据模型 / 数据表 | **68 / 88** | `_meta` + `sqlite_master` |
+| 前端页面 | **57**（51 条路由，占位页 0） | router 统计 |
+| 菜单 | **58 条 / 10 个目录** | `init_core` |
+| 字段规范 | **68 模型 0 违规** | `manage.py check_schema` |
+| 菜单 ↔ 路由一致性 | **0 条失效**（叶子菜单都有对应路由） | `scripts/check_menu_routes.py` |
+
+---
+
+## 三、七项课程任务（main 上的真实状态）
+
+| 任务 | 负责人 | 算法 | 接口 | 实测指标 |
 |---|---|---|---|---|
-| 1 单 AGV 调度 | D | ⬜ | ⬜ | 路网已就绪 |
-| 2 多 AGV 调度 | D | ⬜ | ⬜ | 路网已就绪 |
-| **3 路径规划** | **A** | **✅** | ⬜ | 算法 14 测全过，等 D 的接口壳子 |
-| 4 表面缺陷检测 | C | ⬜ | ⬜ | 基线 82.22%，目标 >90% |
-| 5 物体识别 | C | ⬜ | ⬜ | 4108 个标注框，清洗规则已给 |
-| 6 设备状态监测 | D | ⬜ | ⬜ | 模拟数据 12096 条已就绪，基线 93.18% |
-| 7 订单预测 | B | ⬜ | ⬜ | 数据 913k 行已就绪，基线 MA4 6.95% |
+| 1 单 AGV 调度 | D | 🟡 | ✅ | 在 `dw3` 上；基线 makespan 878.7 s |
+| 2 多 AGV 调度 | D | 🟡 | ✅ | **约 −62%**（866.7~878.7 s → 327.1 s） |
+| **3 路径规划** | **A** | ✅ | ✅ | 29 节点 841 格 **0.45 ms**；与暴力枚举 5/5 一致；与 D 的矩阵零误差 |
+| 4 表面缺陷检测 | C | ✅ | ✅ | **二分类**：acc **87.16%** / F1 0.9167 / 漏检 3.86%（1800 张 NEU-DET） |
+| 5 缺陷定位 | C | ✅ | ✅ | recall@IoU0.5 = **0.11**（传统法上限，是已知短板） |
+| 6 设备状态监测 | D | 🟡 | ✅ | 8 台 → 7 告警 / 3 critical → 3 维修单；OEE 三率在 `dw3` 上 |
+| 7 订单预测 | B | ✅ | ✅ | MAPE **2.49%**（单产品口径）；B 另有六产品均值 3.66%→3.22%（在 `opt-algorithms`） |
+
+🟡 表示算法代码在未合并的分支上，但接口壳子与页面已在 main。
+
+---
 
 ## 四、测试现状
 
-> 2026-11-15 实测：全仓库 **211 passed**。下面是 D 的测试文件与 A 的共用测试。
+> 2026-12-14 实测：**284 passed / 2 failed**（约 1 分 48 秒）。
 
-| 测试文件 | 数量 | 状态 |
-|---|---|---|
-| `apps/core/tests/test_unified_response.py` | 4 | ✅ 全过 |
-| `apps/core/tests/test_permissions.py` | 10 | ✅ 全过 |
-| `apps/algorithms/scheduling/path/tests/test_path_planning.py` | 14 | ✅ 全过 |
-| `apps/equipment/tests/test_w2_equipment.py` | 9 | ✅ 全过 |
-| `apps/equipment/tests/test_w3_sensor.py` | 16 | ✅ 全过 |
-| `apps/equipment/tests/test_available_contract.py` | 6 | ✅ 全过（**字段名契约测试，给 B 兜底**） |
-| `apps/equipment/tests/test_w4_alarm_maintenance.py` | 14 | ✅ 全过（告警阈值/去重/工单状态机/MTTR） |
-| `apps/inventory/tests/test_w2_finished.py` | 8 | ✅ 全过（D 的成品仓） |
-| `apps/inventory/tests/test_c_warehouse_api.py` | 13 | ✅ 全过（C 的原料仓，合入时改名避免与 D 的 tests 包冲突） |
-| `apps/logistics/tests/test_w2_network.py` | 10 | ✅ 全过 |
-| `apps/logistics/tests/test_w3_transport.py` | 26 | ✅ 全过 |
-| `apps/logistics/tests/test_w5_scheduling.py` | 15 | ✅ 全过（任务 1/2 调度 + 与贪心基线对比） |
-| `apps/logistics/tests/test_w4_cancel_by_work_order.py` | 12 | ✅ 全过（按工单撤销 / operation_id 幂等 / from-legs 批量） |
-| **D 侧小计** | **116** | **✅ 全过**（equipment 45 + inventory 8 + logistics 63） |
+两个失败项固定在 `apps/process/tests/test_commands.py` 的 Excel 导入导出用例，
+报 `PermissionError WinError 5`（受限环境写临时目录被拒），**与代码逻辑无关**，
+在普通用户目录下应能通过 —— 但我们没在无沙箱环境验证过，所以如实列为「环境相关失败」。
 
 跑法：
 
 ```bat
 cd SmartWorks\backend
-..\.venv\Scripts\python.exe -m pytest -q
+..\.venv\Scripts\python.exe -m pytest -o addopts="" -q
 ```
 
-## 五、提交记录
+**注意口径**：`manage.py test` 只发现 165 个（它只收 Django TestCase 写法），
+`pytest` 能同时收 unittest 与 pytest 两种写法，共 284 个。**以 pytest 为准。**
 
-| 提交 | 内容 |
-|---|---|
-| 149b714 | 仓库骨架 |
-| e920ced | 数据模拟器 v1 + W1 收尾文档 |
-| 2814881 | GitHub 建仓与 PAT 步骤 |
-| 048a959 | 一键提交推送脚本 |
-| 18ad20a | 提交前自动检测 git 身份 |
-| a0dda58 | 主数据模块 + 前端通用组件 |
-| 332c704 | 产品页插槽与响应式修复 |
-| 73f77e6 | 前端启动命令引号修复 + 版本锁定 |
-| b94921e | 安装改为读 requirements.txt |
-| a265c4c | 样式改纯 CSS，消 sass 警告 |
-| 3331b8f | BaseTable 插槽加固 + 加载流程解耦 |
-| 5b98a44 | 库存拆分 + 数据集评估 + 三份交接文件 |
-| e340b43 | 数据表规范检查 + 超级管理员 + 权限框架 |
-| b7c9d8f | **D 的 W2**：设备台账与能力、路网导入与距离矩阵、成品仓入库发货与库龄（分支 `feature/d-w2-code`） |
-| 2bb3ce8 | **D 的 W3**：AGV 台账与搬运任务派生、传感器读数导入与模拟（分支 `dw3`） |
-| 7c4fbe4 | D 的 W3 收尾：搬运闭环演示命令 + 派车即出车（分支 `dw3`） |
+---
+
+## 五、分支合并状态（重点）
+
+| 分支 | 提交 | 状态 | 卡在哪 |
+|---|---|---|---|
+| `main` | — | 已含 A + C（12-14） | — |
+| `origin/dw3`（D） | 19 条 | ❌ **未合** | PR #3 有 7 个冲突文件，等 D 解 |
+| `origin/feature/opt-algorithms`（B） | 5 条 | ❌ **未合** | 依赖已补（ortools/sklearn/joblib），等 B 贴 `benchmark_schedule` 输出证明真跑 CP-SAT |
+| `origin/feature/c-apps`（C） | 6 条 | ✅ 已合（`8c7d382` + 补合 4 文件） | — |
+
+**D 未合的部分**：`eq_equipment_status_log` / `eq_oee_record` 两张表、8 个 OEE/刀具接口、
+6 个错误码（14311~14314 / 14221~14222）、OEE 真页面、AGV 地图页。
+
+**B 未合的部分**：CP-SAT 排产与派工、CP-SAT AGV 分配排序、A\*、敏感性分析、
+设备 RandomForest、ONNX 适配器、4 个页面的算法开关。
+
+---
+
+## 六、已知缺口（不在 main 上的、或做不了的）
+
+| # | 缺口 | 原因 | 谁能补 |
+|---|---|---|---|
+| 1 | 视觉 T4 未达 90% | 87.16%，传统特征已饱和 | C |
+| 2 | 视觉误报率无法证明 | 只有 6 张缺陷图，无 OK 图 | C |
+| 3 | 缺陷定位 recall 0.11 | 传统方法上限 | C |
+| 4 | 排产人员无限产能 | 未建模班次与人员日历 | B |
+| 5 | AGV 无时间窗/充电排队 | 未建模 | B |
+| 6 | OEE 产量按工序近似归集 | 报工表当初没设备字段（B 已确认 `operation.equipment_id` 存在，合并后可改实测） | D |
+| 7 | 换型时间 30 对是估算 | 无实测数据；敏感性分析显示 ±50% 只影响 makespan ±0.3% | 无法补 |
+| 8 | 单件级追溯 / 扫码上架 / 扫码开工 | **需扫码枪** | 硬件 |
+| 9 | 采购询价/比价/合同 | 明确写进 `non-goals.md` | 不做 |
+| 10 | 前端自动化测试 | 人力不足 | 补 Playwright 冒烟 |
+| 11 | 生产部署未执行 | 没有服务器 | 按《部署与形态说明》8 步上线 |
+
+---
+
+*维护：A。改本文件时请同时更新「最近更新」日期。*

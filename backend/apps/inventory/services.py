@@ -7,10 +7,11 @@
   confirm_inbound(order, user)      入库确认（写流水、生成批次）
   confirm_outbound(order, user)     出库确认（FIFO 分配、写流水）
 """
+from datetime import timedelta
 from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 
 from apps.core.exceptions import BizError
@@ -309,6 +310,88 @@ def stock_ledger(params):
     ]
 
 
+def turnover_rate(params):
+    """库存周转率（A 的看板用，W4 承诺项）。GET /inventory/stock/turnover/?days=30[&warehouse=1]
+
+    口径：turnover = 期间出库量 / 平均库存；平均库存 = (期初 + 期末) / 2，
+    期初由期末余额反推（期末 - 期间净变动）。turnover 单位"次"，
+    另给 turnover_days = days / turnover（平均周转天数）。
+    平均库存 <= 0 或无出库时 turnover 置 None（无意义，前端显示 '-'）。
+    """
+    days = int(params.get('days') or 30)
+    since = timezone.now() - timedelta(days=days)
+    txs = StockTransaction.objects.filter(created_at__gte=since)
+    warehouse_id = params.get('warehouse')
+    if warehouse_id:
+        txs = txs.filter(warehouse_id=warehouse_id)
+    moves = (txs.values('batch__material_id', 'batch__material__code',
+                        'batch__material__name')
+             .annotate(in_qty=Sum('qty', filter=Q(qty__gt=0)),
+                       out_qty=Sum('qty', filter=Q(qty__lt=0))))
+    all_txs = StockTransaction.objects.all()
+    if warehouse_id:
+        all_txs = all_txs.filter(warehouse_id=warehouse_id)
+    balance = {r['batch__material_id']: r['balance']
+               for r in all_txs.values('batch__material_id')
+               .annotate(balance=Sum('qty'))}
+    zero = Decimal('0')
+    results = []
+    for r in moves:
+        mid = r['batch__material_id']
+        in_qty = r['in_qty'] or zero
+        out_qty = -(r['out_qty'] or zero)
+        end_qty = balance.get(mid) or zero
+        begin_qty = end_qty - (in_qty - out_qty)
+        avg_qty = (begin_qty + end_qty) / 2
+        turnover = None
+        turnover_days = None
+        if avg_qty > 0 and out_qty > 0:
+            turnover = out_qty / avg_qty
+            turnover_days = Decimal(days) / turnover
+        results.append({
+            'material_id': mid,
+            'material_code': r['batch__material__code'],
+            'material_name': r['batch__material__name'],
+            'in_qty': in_qty,
+            'out_qty': out_qty,
+            'begin_qty': begin_qty,
+            'end_qty': end_qty,
+            'avg_qty': avg_qty,
+            'turnover': turnover,
+            'turnover_days': turnover_days,
+        })
+    results.sort(key=lambda x: (x['turnover'] is None, -(x['turnover'] or 0)))
+    return results
+
+
+def shortage_alert(params):
+    """缺料预警（A 的看板用，W4 承诺项）。GET /inventory/stock/shortage/?safety=100[&warehouse=1]
+
+    safety 为全局安全库存线（默认 0：只报可用量为负的账面异常）。
+    返回 data.results：[{material_id, material_code, material_name,
+                         available_qty, safety_qty, shortage_qty}]
+    shortage_qty = safety - available_qty（差额 <= 0 的不进列表）。
+    复用 material_available 的聚合口径，支持 material_ids / material / warehouse。
+    """
+    try:
+        safety = Decimal(str(params.get('safety', '0')))
+    except Exception:
+        safety = Decimal('0')
+    rows = material_available(params)
+    return [
+        {
+            'material_id': r['material_id'],
+            'material_code': r['material_code'],
+            'material_name': r['material_name'],
+            'available_qty': r['available_qty'],
+            'safety_qty': safety,
+            'shortage_qty': safety - r['available_qty'],
+        }
+        for r in rows
+        if r['available_qty'] < safety
+    ]
+
+
 def snapshot_system_qty(material_id, batch=None):
     """盘点用：算某物料（可限批次）的系统结余。"""
     txs = StockTransaction.objects.filter(batch__material_id=material_id)
@@ -318,12 +401,24 @@ def snapshot_system_qty(material_id, batch=None):
     return agg['s'] or 0
 
 
+@transaction.atomic
 def create_outbound_from_work_order(data, user=None):
     """契约 77：按工单 + BOM 生成领料单。
 
-    BOM 展开依赖 B 的 process 应用（/process/boms/），尚未交付。
-    当前只做骨架：校验 work_order_id 必填，把 items 原样落单，
-    BOM 自动展开在 W3 接入（见 docs/role-c-w1w2-delivery.md 待办）。
+    两种模式（显式明细优先）：
+
+      模式一  data 带 items：按给定明细落单（向后兼容，原骨架行为）
+      模式二  不带 items：  按产品 BOM 自动展开，并按 FIFO 分配到具体批次
+
+    为什么在「建单」阶段就分配批次，而不是等确认时：
+      confirm_outbound 只支持「明细已指定批次」或「取最早一个有结余的批次」。
+      后者在最早批次数量不够时会直接报「需要拆批次出库」。
+      而 BOM 展开出的需求量经常跨多个批次，所以拆行必须在这里做完，
+      保证每条明细都落在具体批次上、且数量不超过该批次可用量。
+
+    计算口径：
+      需求量 = qty_per × 工单数量 × (1 + loss_rate / 100)
+      loss_rate 是百分比（例：5.00 表示 5%），来自 BOM 明细。
     """
     work_order_id = data.get('work_order_id')
     if not work_order_id:
@@ -333,6 +428,7 @@ def create_outbound_from_work_order(data, user=None):
         raise BizError(E.WAREHOUSE_NOT_FOUND, '必须指定领料仓库')
     if not Warehouse.objects.filter(pk=warehouse_id).exists():
         raise BizError(E.WAREHOUSE_NOT_FOUND, '仓库不存在')
+
     order = OutboundOrder.objects.create(
         code=_gen_code('LL', OutboundOrder),
         name=f'工单{work_order_id}领料',
@@ -341,18 +437,89 @@ def create_outbound_from_work_order(data, user=None):
         operator=user,
         remark=data.get('remark', ''),
     )
-    for row in data.get('items', []):
-        qty = row.get('qty')
-        if not qty or float(qty) <= 0:
-            raise BizError(E.QTY_INVALID, '领料数量必须大于 0')
-        OutboundItem.objects.create(
-            order=order,
-            material_id=row.get('material'),
-            batch_id=row.get('batch'),
-            qty=qty,
-            location_id=row.get('location'),
-            remark=row.get('remark', ''),
-        )
+
+    # ---------------- 模式一：显式明细 ----------------
+    rows = data.get('items') or []
+    if rows:
+        for row in rows:
+            qty = row.get('qty')
+            if not qty or float(qty) <= 0:
+                raise BizError(E.QTY_INVALID, '领料数量必须大于 0')
+            OutboundItem.objects.create(
+                order=order,
+                material_id=row.get('material'),
+                batch_id=row.get('batch'),
+                qty=qty,
+                location_id=row.get('location'),
+                remark=row.get('remark', ''),
+            )
+        return order
+
+    # ---------------- 模式二：BOM 自动展开 ----------------
+    from apps.planning.models import WorkOrder          # 延迟导入，避免循环依赖
+    from apps.process.models import Bom, BomItem
+
+    wo = (WorkOrder.objects.filter(pk=work_order_id)
+          .select_related('product').first())
+    if wo is None:
+        raise BizError(E.WORK_ORDER_REQUIRED, f'工单 {work_order_id} 不存在')
+    if wo.product_id is None:
+        raise BizError(E.MATERIAL_REQUIRED, '工单没有关联产品，无法按 BOM 展开')
+
+    bom = (Bom.objects.filter(product_id=wo.product_id, status='active')
+           .order_by('-version').first())
+    if bom is None:
+        raise BizError(E.BOM_NOT_FOUND,
+                       f'产品 {wo.product.code} 没有启用的 BOM，无法自动领料')
+
+    bom_items = list(BomItem.objects.filter(bom=bom).select_related('material'))
+    if not bom_items:
+        raise BizError(E.INBOUND_ITEM_EMPTY, f'BOM {bom.code} 没有明细')
+
+    total_rows = 0
+    for bi in bom_items:
+        base = Decimal(bi.qty_per) * Decimal(wo.qty)
+        loss = base * Decimal(bi.loss_rate or 0) / Decimal('100')
+        need = base + loss
+        if need <= 0:
+            continue
+
+        remain = need
+        candidates = fifo_recommend(bi.material_id, order.warehouse_id)
+        for c in candidates:
+            if remain <= 0:
+                break
+            take = min(remain, Decimal(str(c['qty'])))
+            if take <= 0:
+                continue
+            OutboundItem.objects.create(
+                order=order,
+                material=bi.material,
+                batch_id=c['batch_id'],
+                qty=take,
+                remark=f'BOM {bom.code} 自动展开（跨批次拆行）',
+            )
+            remain -= take
+            total_rows += 1
+        if remain > 0:
+            raise BizError(
+                E.BATCH_QTY_INSUFFICIENT,
+                f'物料 {bi.material.name}（{bi.material.code}）库存不足，'
+                f'还缺 {remain}，请先入库或调整工单数量')
+
+    # 写追溯：原料批次 → 工单（正向）
+    try:
+        from apps.production.services import write_traceability
+        for item in order.items.select_related('batch'):
+            if item.batch_id:
+                write_traceability(
+                    batch=item.batch, direction='forward',
+                    ref_doc=order.code, work_order_id=work_order_id,
+                    note=f'领料 {item.qty} → 工单 {wo.code}')
+    except Exception:                                             # noqa: BLE001
+        # 追溯写失败不能影响领料主流程
+        pass
+
     return order
 
 

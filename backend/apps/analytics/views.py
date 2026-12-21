@@ -14,12 +14,180 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.core.models import Notification, OperationLog, User
+from apps.core.models import Notification, OperationLog, Role, User
 from apps.core.services import build_menu_tree
-from apps.equipment.models import Equipment, EquipmentCapability
-from apps.logistics.models import RoadEdge, RoadNode
+from apps.equipment.models import (
+    Alarm, Equipment, EquipmentCapability, MaintenanceOrder)
+from apps.inventory.models import InboundOrder, OutboundOrder
+from apps.logistics.models import Agv, RoadEdge, RoadNode, TransportTask
 from apps.masterdata.models import Material, Product, ProductFamily, Workstation
-from apps.planning.models import EmployeeSkill
+from apps.order.models import Mps, SalesOrder
+from apps.planning.models import EmployeeSkill, WorkOrder, WorkOrderOperation
+from apps.quality.models import Inspection
+
+
+def _count(fn):
+    """安全 count：任何异常都返回 None，让调用方跳过这张卡片。
+
+    为什么不用 try/except 包住整个 todo 计算：
+      那样一张卡片出错会让整个『待办』区块消失，排查时看不出是哪张卡的锅。
+      逐卡片兜住，坏一张只少一张。
+    """
+    try:
+        return fn()
+    except Exception:                                          # noqa: BLE001
+        return None
+
+
+# 角色 -> 待办卡片定义
+# 每项：(key, 标题, 取数函数, 跳转路径, 级别)
+#   级别 info 普通 / warning 该尽快处理 / danger 已在出问题
+ROLE_CARDS = {
+    'PLANNER': [
+        ('wo_to_release', '待下达工单',
+         lambda: WorkOrder.objects.filter(status='planned').count(),
+         '/planning/schedule', 'warning'),
+        ('mps_draft', '草稿主计划',
+         lambda: Mps.objects.filter(status='draft').count(),
+         '/order/mps', 'info'),
+        ('so_to_confirm', '待确认订单',
+         lambda: SalesOrder.objects.filter(status='draft').count(),
+         '/order/sales', 'info'),
+        ('wo_in_prod', '在制工单',
+         lambda: WorkOrder.objects.filter(status='in_production').count(),
+         '/planning/dashboard', 'info'),
+    ],
+    'OPERATOR': [
+        ('op_pending', '待开工工序',
+         lambda: WorkOrderOperation.objects.filter(status='pending').count(),
+         '/production/wip', 'warning'),
+        ('op_dispatched', '已派工未开工',
+         lambda: WorkOrderOperation.objects.filter(status='dispatched').count(),
+         '/production/wip', 'info'),
+        ('op_running', '进行中工序',
+         lambda: WorkOrderOperation.objects.filter(
+             status='in_production').count(),
+         '/production/reports', 'info'),
+    ],
+    'INSPECTOR': [
+        ('qc_pending', '待检验单',
+         lambda: Inspection.objects.filter(status='pending').count(),
+         '/quality/inspections', 'warning'),
+        ('qc_inspecting', '检验中',
+         lambda: Inspection.objects.filter(status='inspecting').count(),
+         '/quality/inspections', 'info'),
+        ('qc_failed', '不合格单',
+         lambda: Inspection.objects.filter(status='failed').count(),
+         '/quality/defects', 'danger'),
+    ],
+    'WAREHOUSE': [
+        ('inv_out_draft', '待确认领料单',
+         lambda: OutboundOrder.objects.filter(status='draft').count(),
+         '/inventory/outbounds', 'warning'),
+        ('inv_in_draft', '待确认入库单',
+         lambda: InboundOrder.objects.filter(status='draft').count(),
+         '/inventory/inbounds', 'warning'),
+        ('fin_draft', '待确认成品入库',
+         lambda: __import__('apps.inventory.models_finished',
+                            fromlist=['FinishedInbound']
+                            ).FinishedInbound.objects.filter(
+                                status='draft').count(),
+         '/inventory/finished-in', 'info'),
+        ('mat_low', '零结存物料',
+         lambda: _materials_without_stock(),
+         '/masterdata/materials', 'info'),
+    ],
+    'MAINTAINER': [
+        ('eq_alarm_open', '未关闭告警',
+         lambda: Alarm.objects.filter(status='open').count(),
+         '/equipment/alarms', 'warning'),
+        ('eq_alarm_critical', '严重告警',
+         lambda: Alarm.objects.filter(status='open',
+                                      level='critical').count(),
+         '/equipment/alarms', 'danger'),
+        ('mt_todo', '待处理维修单',
+         lambda: MaintenanceOrder.objects.filter(
+             status__in=('created', 'assigned')).count(),
+         '/equipment/maintain', 'warning'),
+        ('mt_repairing', '维修中',
+         lambda: MaintenanceOrder.objects.filter(status='repairing').count(),
+         '/equipment/maintain', 'info'),
+    ],
+    'SCHEDULER': [
+        ('tt_pending', '待派车任务',
+         lambda: TransportTask.objects.filter(status='pending').count(),
+         '/logistics/tasks', 'warning'),
+        ('agv_idle', '空闲 AGV',
+         lambda: Agv.objects.filter(status='idle', is_active=True).count(),
+         '/logistics/agvs', 'info'),
+        ('tt_assigned', '已派车未执行',
+         lambda: TransportTask.objects.filter(status='assigned').count(),
+         '/logistics/tasks', 'info'),
+    ],
+    'ADMIN': [
+        ('sys_users', '在用账号',
+         lambda: User.objects.filter(is_active=True).count(),
+         '/system/users', 'info'),
+        ('sys_roles', '角色数',
+         lambda: Role.objects.count(),
+         '/system/roles', 'info'),
+        ('sys_logs', '操作日志',
+         lambda: OperationLog.objects.count(),
+         '/system/logs', 'info'),
+    ],
+}
+
+
+def _materials_without_stock():
+    """零结存物料数：有批次流水但结余全部 <= 0 的启用物料 + 从没入过库的物料。
+
+    写法说明：Batch.material 是外键，批次结余要按 StockTransaction 代数和算。
+    数据量在百行级，直接算一遍最省事，也好读懂。
+    """
+    from django.db.models import Sum
+
+    from apps.inventory.models import StockTransaction
+
+    alive = (StockTransaction.objects
+             .values('batch__material')
+             .annotate(balance=Sum('qty'))
+             .filter(balance__gt=0)
+             .values_list('batch__material', flat=True))
+    return Material.objects.filter(is_active=True).exclude(id__in=list(alive)).count()
+
+
+def _role_todo(user):
+    """按角色组装待办卡片。超管 = 全部角色卡片去重合并，且只保留有数的前 12 张。"""
+    role_codes = list(user.roles.values_list('code', flat=True))
+    is_admin_view = user.is_superuser
+    if is_admin_view:
+        role_codes = list(ROLE_CARDS.keys())
+
+    cards = []
+    seen = set()
+    for code in role_codes:
+        for key, label, fn, path, level in ROLE_CARDS.get(code, []):
+            if key in seen:
+                continue
+            seen.add(key)
+            n = _count(fn)
+            if n is None:
+                continue          # 这张卡算不出来就跳过，不显示 0 假装正常
+            cards.append({
+                'key': key, 'label': label, 'count': n,
+                'path': path, 'level': level,
+                'role': code,
+            })
+
+    # 排序：danger -> warning -> info，同级按数量降序，让『该处理的』排前面
+    order = {'danger': 0, 'warning': 1, 'info': 2}
+    cards.sort(key=lambda c: (order.get(c['level'], 9), -c['count']))
+
+    if is_admin_view:
+        # 超管合并了 7 个角色，23 张卡糊满屏没有意义：
+        # 只留「有数且排在前 12」的，其余已经能从各业务页看到。
+        cards = [c for c in cards if c['count'] > 0][:12]
+    return role_codes, cards
 
 # 七项课程任务的当前状态。
 # 第一代手工登记在此（进度靠人确认，不由系统推断）；
@@ -107,11 +275,16 @@ class DashboardView(APIView):
         tasks = list(TASKS)
         done = sum(1 for t in tasks if t['status'] == 'done')
 
-        # ---------- 4. 待办 ----------
+        # ---------- 4. 待办（按角色）----------
+        role_codes, cards = _role_todo(user)
         todo = {
             'unread_notifications': Notification.objects.filter(
                 user=user, is_read=False).count(),
             'recent_logs': OperationLog.objects.count(),
+            'role_codes': role_codes,
+            'cards': cards,
+            'card_total': len(cards),
+            'card_actionable': sum(1 for c in cards if c['count'] > 0),
         }
 
         # ---------- 5. 当前用户可见性与权限 ----------
