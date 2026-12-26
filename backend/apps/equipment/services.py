@@ -1108,6 +1108,12 @@ def status_minutes_in_day(equipment, stat_date):
     return buckets
 
 
+def _over_capacity(output, minutes, capacity):
+    # 按原始件数比较，避免 P 四舍五入至 1.0000 时吞掉告警，也避免浮点误报。
+    return (minutes > 0 and capacity > 0
+            and Decimal(str(output)) * 60 > Decimal(str(capacity)) * minutes)
+
+
 def compute_oee(*, run_minutes, setup_minutes=0, down_minutes=0, idle_minutes=0,
                 output_qty=0, good_qty=0, ideal_capacity_per_hour=0):
     """OEE 三率计算。**纯函数：只吃数字，不碰 ORM，可脱离数据库单测**。
@@ -1147,7 +1153,7 @@ def compute_oee(*, run_minutes, setup_minutes=0, down_minutes=0, idle_minutes=0,
         warnings.append('NO_CAPACITY')
     if out > 0 and good > out:
         warnings.append('GOOD_EXCEEDS_OUTPUT')
-    if performance > 1.0001:
+    if _over_capacity(out, run_m, cap):
         warnings.append('PERFORMANCE_OVER_1')
 
     return {
@@ -1175,14 +1181,22 @@ def _step_types_of(equipment):
     )
 
 
+def oee_demo_code(equipment, stat_date):
+    """保留历史演示单号。长设备编码改用主键，避免截断后两台设备共用一个单号。"""
+    prefix = f'DEMO-OEE-{stat_date:%Y%m%d}-'
+    code = prefix + equipment.code
+    return code if len(code) <= 32 else f'{prefix}#{equipment.pk}'
+
+
 def _day_reports(stat_date):
-    """当天有效报工（C 的 mo_report_record）。"""
+    """以本地完工日为准。主链和手机端可省略完工时间，此时只计入提交日。"""
     from apps.production.models import WorkReport
 
     day_start, day_end = _day_window(stat_date)
     return WorkReport.objects.filter(
+        Q(end_time__gte=day_start, end_time__lt=day_end)
+        | Q(end_time__isnull=True, created_at__gte=day_start, created_at__lt=day_end),
         is_active=True, status='normal',
-        end_time__gte=day_start, end_time__lt=day_end,
     )
 
 
@@ -1206,8 +1220,8 @@ def _operation_equipment_map(reports):
     ops = WorkOrderOperation.objects.filter(
         work_order_id__in={k[0] for k in keys},
         seq__in={k[1] for k in keys},
-    ).values('work_order_id', 'seq', 'equipment_id')
-    return {(o['work_order_id'], o['seq']): o['equipment_id'] for o in ops}
+    ).values('work_order_id', 'seq', 'equipment_id', 'is_equipment_free')
+    return {(o['work_order_id'], o['seq']): o for o in ops}
 
 
 def _report_amounts(rep):
@@ -1291,16 +1305,25 @@ def allocate_day_output(equipment, stat_date):
     measured_out = Decimal('0')
     measured_good = Decimal('0')
     unmatched = []
-    for rep in reports.values('work_order_id', 'operation_seq', 'step_type',
+    demo = None
+    demo_code = oee_demo_code(equipment, stat_date)
+    for rep in reports.values('code', 'work_order_id', 'operation_seq', 'step_type',
                               'good_qty', 'defect_qty'):
         if rep['work_order_id'] is None:
+            # 种子已绑定单台设备，不能作为无工单报工再次在同类设备之间分摊。
+            if rep['code'].startswith('DEMO-OEE-'):
+                if rep['code'] == demo_code:
+                    demo = _report_amounts(rep)
+                continue
             unmatched.append(rep)
             continue
-        eq_id = op_map.get((rep['work_order_id'], rep['operation_seq']))
-        if eq_id is None:
+        operation = op_map.get((rep['work_order_id'], rep['operation_seq']))
+        if operation and operation['is_equipment_free']:
+            continue
+        if not operation or operation['equipment_id'] is None:
             unmatched.append(rep)
             continue
-        if eq_id == equipment.id:
+        if operation['equipment_id'] == equipment.id:
             out, good = _report_amounts(rep)
             measured_out += out
             measured_good += good
@@ -1309,6 +1332,8 @@ def allocate_day_output(equipment, stat_date):
     total_out = measured_out + approx_out
     total_good = measured_good + approx_good
 
+    if total_out <= 0 and demo is not None:
+        return *demo, 'DEMO_SEED'
     if total_out <= 0 and not _step_types_of(equipment):
         return Decimal('0'), Decimal('0'), 'NO_CAPABILITY'
     if total_out <= 0:
@@ -1380,6 +1405,16 @@ def build_oee_record(equipment, stat_date, *, output_qty=None, good_qty=None,
     return result
 
 
+def oee_record_warnings(rec):
+    """明细和汇总使用同一份快照计算告警，不读取当前设备配置。"""
+    return compute_oee(
+        run_minutes=rec.run_minutes, setup_minutes=rec.setup_minutes,
+        down_minutes=rec.down_minutes, idle_minutes=rec.idle_minutes,
+        output_qty=rec.output_qty, good_qty=rec.good_qty,
+        ideal_capacity_per_hour=rec.ideal_capacity_per_hour,
+    )['warnings']
+
+
 def oee_summary(stat_date, *, days=1, equipment_code=None, only_counted=True):
     """按日期区间汇总 OEE：返回逐设备行 + 整体加权平均。
 
@@ -1402,15 +1437,7 @@ def oee_summary(stat_date, *, days=1, equipment_code=None, only_counted=True):
     weighted = Decimal('0')
     for rec in qs.order_by('stat_date', 'equipment__code'):
         # 用落库的分钟/产量把告警重算一遍：不额外查库，也让「P>1」这类问题能被页面直接看到
-        warnings = compute_oee(
-            run_minutes=rec.run_minutes,
-            setup_minutes=rec.setup_minutes,
-            down_minutes=rec.down_minutes,
-            idle_minutes=rec.idle_minutes,
-            output_qty=rec.output_qty,
-            good_qty=rec.good_qty,
-            ideal_capacity_per_hour=rec.ideal_capacity_per_hour,
-        )['warnings']
+        warnings = oee_record_warnings(rec)
         rows.append({
             'equipment_id': rec.equipment_id,
             'equipment_code': rec.equipment.code,
@@ -1428,7 +1455,8 @@ def oee_summary(stat_date, *, days=1, equipment_code=None, only_counted=True):
             'quality': float(rec.quality),
             'oee': float(rec.oee),
             'qty_source': rec.qty_source,
-            'performance_over_1': float(rec.performance) > 1.0001,
+            'qty_source_label': rec.qty_source_label,
+            'performance_over_1': 'PERFORMANCE_OVER_1' in warnings,
             'warnings': warnings,
         })
         total_weight += Decimal(rec.planned_minutes)

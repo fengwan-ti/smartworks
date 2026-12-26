@@ -213,6 +213,9 @@ def test_assign_picks_nearest_idle_agv(network, lathe, near_agv, far_agv):
     assert detail['empty_distance_mm'] == 0
     assert detail['loaded_distance_mm'] == 2000
     assert detail['total_distance_mm'] == 2000
+    # 2 秒行驶 + 每趟一次装卸，与多车调度和地图回放保持一致。
+    from apps.logistics.scheduling import DEFAULT_HANDLING_SECONDS
+    assert detail['estimated_seconds'] == 2 + DEFAULT_HANDLING_SECONDS
     assert task.status == 'assigned'
 
 

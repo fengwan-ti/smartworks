@@ -3,11 +3,10 @@
 为什么要这个命令：
     中期答辩被问到的一件事是「演示数据规模不足，看板数值偏小」。
     OEE 页如果打开是一片 0，看起来像功能没做完；实际是没数据。
-    这个命令一次把「状态流水 → 报工 → OEE」整条链路的数据补齐，
-    并且**链路是通的**：OEE 的产量不是硬写进去的，是从报工表摊过来的。
+    每台设备单独生成带标记的演示流水和报工。快照取该报工的良品与不良数量。
 
 用法：
-    python manage.py seed_w7_oee                  # 最近 7 天，8 台设备
+    python manage.py seed_w7_oee                  # 最近 7 天，计入 OEE 的设备
     python manage.py seed_w7_oee --days 14
     python manage.py seed_w7_oee --reset           # 先清掉本命令生成的数据再重来
     python manage.py seed_w7_oee --equipment EQ-CNC-01   # 只做一台
@@ -22,7 +21,7 @@
         down    0~120 分钟（故障）
         idle    0~90 分钟（待料）
 
-可重复执行：同一天同一设备的状态流水与 OEE 记录会被覆盖，不会翻倍。
+同设备同日已有业务数据或来源不明的历史流水时，保留原数据并提示跳过。
 """
 import random
 from datetime import datetime, time, timedelta
@@ -30,6 +29,7 @@ from decimal import Decimal
 
 from django.core.management.base import BaseCommand
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.equipment import services
@@ -56,7 +56,7 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument('--days', type=int, default=7, help='生成最近几天，默认 7')
         parser.add_argument('--equipment', default='', help='只处理指定设备编码')
-        parser.add_argument('--reset', action='store_true', help='先删除这些天已有的流水与记录')
+        parser.add_argument('--reset', action='store_true', help='重建本命令生成的演示记录，保留业务数据')
         parser.add_argument('--seed', type=int, default=20261130, help='随机种子，保证可复现')
 
     def handle(self, *args, **options):
@@ -74,40 +74,18 @@ class Command(BaseCommand):
 
         dates = [today - timedelta(days=i) for i in range(days)][::-1]
 
-        if options['reset']:
-            with transaction.atomic():
-                logs = EquipmentStatusLog.objects.filter(
-                    equipment__in=equipments,
-                    started_at__date__gte=dates[0], started_at__date__lte=dates[-1],
-                ).delete()
-                recs = OeeRecord.objects.filter(
-                    equipment__in=equipments,
-                    stat_date__gte=dates[0], stat_date__lte=dates[-1],
-                ).delete()
-            self.stdout.write(f'已清理：流水 {logs[0]} 条 / OEE 记录 {recs[0]} 条')
-
         total_logs = 0
         total_reports = 0
-        produced = {}                 # (equipment, date) -> (output, good)
-        for date in dates:
-            for eq in equipments:
-                n_log, n_rep, out_qty, good_qty = self._one_day(eq, date)
-                total_logs += n_log
-                total_reports += n_rep
-                produced[(eq.id, date)] = (out_qty, good_qty)
-
-        # 全部造完再统一算 OEE
-        # 产量**显式传入**，不走 allocate_day_output 的分摊：
-        # 演示数据是「按产能×性能系数」人造的，如果让它假装成从报工摊过来，
-        # 同一种工序有多台设备时总量会翻倍（每台都造了一条报工），P 直接冲到 130%。
-        # 分摊路径（allocate_day_output）仍然保留给真实数据用，两边的口径写在函数注释里。
         records = 0
         for date in dates:
+            protected = self._reported_equipment(date)
             for eq in equipments:
-                out_qty, good_qty = produced[(eq.id, date)]
-                services.build_oee_record(
-                    eq, date, output_qty=out_qty, good_qty=good_qty, save=True,
-                    qty_source='DEMO_SEED')
+                result = self._seed_day(eq, date, protected, options['reset'])
+                if result is None:
+                    continue
+                n_log, n_rep = result
+                total_logs += n_log
+                total_reports += n_rep
                 records += 1
 
         summary = services.oee_summary(dates[-1], days=days)
@@ -115,7 +93,7 @@ class Command(BaseCommand):
             f'\n完成：{len(equipments)} 台 × {days} 天'
             f' | 状态流水 {total_logs} 条 | 报工 {total_reports} 条 | OEE 记录 {records} 条'
         ))
-        self.stdout.write(f'区间 {summary["date_from"]} ~ {summary["date_to"]}'
+        self.stdout.write(f'全库区间（含保留记录） {summary["date_from"]} ~ {summary["date_to"]}'
                           f' | 时间加权整体 OEE = {summary["overall_oee"]:.2%}')
         self.stdout.write('逐设备（区间平均）：')
         by_eq = {}
@@ -131,7 +109,51 @@ class Command(BaseCommand):
                 f'Q {_avg(rows, "quality"):.1%}'
             )
 
-    # ------------------------------------------------------------------
+    def _reported_equipment(self, date):
+        """保护真实报工所指设备。无设备归属时保护能分摊该工序的全部设备。"""
+        from apps.equipment.models import EquipmentCapability
+
+        reports = services._day_reports(date).exclude(
+            code__startswith='DEMO-OEE-', work_order_id__isnull=True)
+        operations = services._operation_equipment_map(reports)
+        ids, steps = set(), set()
+        for wo, seq, step in reports.values_list('work_order_id', 'operation_seq', 'step_type'):
+            op = operations.get((wo, seq))
+            if op and op['is_equipment_free']:
+                continue
+            if op and op['equipment_id']:
+                ids.add(op['equipment_id'])
+            else:
+                steps.add(step)
+        ids.update(EquipmentCapability.objects.filter(
+            step_type__in=steps, is_active=True).values_list('equipment_id', flat=True))
+        return ids
+
+    @transaction.atomic
+    def _seed_day(self, eq, date, protected, reset):
+        start, end = services._day_window(date)
+        logs = EquipmentStatusLog.objects.filter(equipment=eq, started_at__lt=end).filter(
+            Q(ended_at__isnull=True) | Q(ended_at__gt=start))
+        records = OeeRecord.objects.filter(equipment=eq, stat_date=date)
+        reports = WorkReport.objects.filter(code=services.oee_demo_code(eq, date))
+        marker = dict(source='demo_seed', remark='seed_w7_oee')
+        report_marker = dict(remark='seed_w7_oee', work_order_id__isnull=True)
+        if (eq.pk in protected or logs.exclude(**marker).exists()
+                or records.exclude(qty_source='DEMO_SEED').exists()
+                or reports.exclude(**report_marker).exists()):
+            self.stdout.write(self.style.WARNING(
+                f'跳过 {eq.code} {date}，已保留业务数据或未标记的历史记录。'))
+            return None
+
+        logs.filter(**marker).delete()
+        reports.filter(**report_marker).delete()
+        if reset:
+            records.filter(qty_source='DEMO_SEED').delete()
+        n_log, n_rep, output, good = self._one_day(eq, date)
+        services.build_oee_record(eq, date, output_qty=output, good_qty=good,
+                                  qty_source='DEMO_SEED')
+        return n_log, n_rep
+
     def _one_day(self, eq, date):
         """造一台设备一天：先写状态流水，再写报工（报工决定产量）。"""
         profile = DEFAULT_PROFILE
@@ -139,8 +161,6 @@ class Command(BaseCommand):
             if eq.code.startswith(prefix):
                 profile = cfg
                 break
-
-        EquipmentStatusLog.objects.filter(equipment=eq, started_at__date=date).delete()
 
         tz = timezone.get_current_timezone()
         shift_start = timezone.make_aware(datetime.combine(date, time(8, 0)), tz)
@@ -190,7 +210,7 @@ class Command(BaseCommand):
             EquipmentStatusLog.objects.create(
                 equipment=eq, run_status=status, stop_reason=reason,
                 started_at=cursor, ended_at=end, duration_minutes=minutes,
-                source='sensor',
+                source='demo_seed', remark='seed_w7_oee',
             )
             cursor = end
             n_log += 1
@@ -208,11 +228,9 @@ class Command(BaseCommand):
 
         output = run / 60.0 * hourly * profile['perf'] * random.uniform(0.92, 1.0)
         good = output * random.uniform(0.92, 0.995)
-        WorkReport.objects.filter(
-            code__startswith=f'DEMO-OEE-{date:%Y%m%d}-{eq.code}').delete()
-        WorkReport.objects.create(
-            code=f'DEMO-OEE-{date:%Y%m%d}-{eq.code}'[:32],
-            name=f'OEE 演示报工 {eq.name}',
+        report = WorkReport.objects.create(
+            code=services.oee_demo_code(eq, date),
+            name=f'OEE 演示报工 {eq.name}'[:64], remark='seed_w7_oee',
             step_type=cap.step_type,
             good_qty=Decimal(str(round(good, 3))),
             defect_qty=Decimal(str(round(output - good, 3))),
@@ -221,7 +239,7 @@ class Command(BaseCommand):
             end_time=shift_start + timedelta(minutes=run),
             status='normal',
         )
-        return n_log, 1, Decimal(str(round(output, 3))), Decimal(str(round(good, 3)))
+        return n_log, 1, report.good_qty + report.defect_qty, report.good_qty
 
 
 def _avg(rows, field):

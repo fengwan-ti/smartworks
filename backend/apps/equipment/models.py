@@ -549,6 +549,21 @@ class OeeRecord(models.Model):
     # 按「设备 × 日期」唯一，没有单独的业务编码
     schema_exempt = ('code', 'name')
 
+    QTY_SOURCE_LABELS = {
+        'MEASURED_BY_OPERATION': '实测（报工→工序设备）',
+        'ALLOCATED_BY_STEP_TYPE': '近似（按工序类型分摊）',
+        'MIXED_MEASURED_AND_ALLOCATED': '实测 + 近似（部分补摊）',
+        'NO_REPORT': '无报工',
+        'NO_OUTPUT': '无产出',
+        'NO_CAPABILITY': '无能力配置',
+        'MANUAL': '手工录入',
+        'DEMO_SEED': '演示数据（种子）',
+    }
+
+    @property
+    def qty_source_label(self):
+        return self.QTY_SOURCE_LABELS.get(self.qty_source, self.qty_source or '—')
+
     equipment = models.ForeignKey(
         Equipment, on_delete=models.CASCADE,
         related_name='oee_records', verbose_name='设备',

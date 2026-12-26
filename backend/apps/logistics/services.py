@@ -739,7 +739,8 @@ def assign_agv(task, agv=None, operator=None):
         'total_distance_mm': empty + loaded,
         'battery_cost': float(_energy_percent(empty + loaded)),
         'battery_after': float(chosen.battery - _energy_percent(empty + loaded)),
-        'estimated_seconds': round((empty + loaded) / float(chosen.speed), 1),
+        'estimated_seconds': round(
+            (empty + loaded) / float(chosen.speed) + scheduling.DEFAULT_HANDLING_SECONDS, 1),
     }
 
 

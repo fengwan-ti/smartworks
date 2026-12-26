@@ -340,9 +340,9 @@ class StatusLogCreateSerializer(serializers.Serializer):
 class OeeRecordSerializer(serializers.ModelSerializer):
     equipment_code = serializers.CharField(source='equipment.code', read_only=True)
     equipment_name = serializers.CharField(source='equipment.name', read_only=True)
-    qty_source_label = serializers.SerializerMethodField()
-    performance_over_1 = serializers.SerializerMethodField()
-    warnings = serializers.SerializerMethodField()
+    qty_source_label = serializers.CharField(read_only=True)
+    performance_over_1 = serializers.BooleanField(read_only=True)
+    warnings = serializers.ListField(child=serializers.CharField(), read_only=True)
 
     class Meta:
         model = OeeRecord
@@ -355,36 +355,13 @@ class OeeRecordSerializer(serializers.ModelSerializer):
             'created_at',
         )
 
-    QTY_SOURCE_LABELS = {
-        'MEASURED_BY_OPERATION': '实测（报工→工序设备）',
-        'ALLOCATED_BY_STEP_TYPE': '近似（按工序类型分摊）',
-        'MIXED_MEASURED_AND_ALLOCATED': '实测 + 近似（部分补摊）',
-        'NO_REPORT': '无报工',
-        'NO_OUTPUT': '无产出',
-        'NO_CAPABILITY': '无能力配置',
-        'MANUAL': '手工录入',
-        'DEMO_SEED': '演示数据（种子）',
-    }
+    def to_representation(self, instance):
+        from apps.equipment.services import oee_record_warnings
 
-    def get_qty_source_label(self, obj):
-        return self.QTY_SOURCE_LABELS.get(obj.qty_source, obj.qty_source or '—')
-
-    def get_performance_over_1(self, obj):
-        """P>1：产能定额填低了，属数据错误。这里不截断，只标记，让页面把它顶出来。"""
-        return float(obj.performance or 0) > 1.0001
-
-    def get_warnings(self, obj):
-        from apps.equipment.services import compute_oee
-
-        return compute_oee(
-            run_minutes=obj.run_minutes,
-            setup_minutes=obj.setup_minutes,
-            down_minutes=obj.down_minutes,
-            idle_minutes=obj.idle_minutes,
-            output_qty=obj.output_qty,
-            good_qty=obj.good_qty,
-            ideal_capacity_per_hour=obj.ideal_capacity_per_hour,
-        )['warnings']
+        data = super().to_representation(instance)
+        data['warnings'] = oee_record_warnings(instance)
+        data['performance_over_1'] = 'PERFORMANCE_OVER_1' in data['warnings']
+        return data
 
 
 class OeeComputeSerializer(serializers.Serializer):

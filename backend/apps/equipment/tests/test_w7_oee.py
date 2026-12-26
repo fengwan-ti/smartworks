@@ -493,3 +493,94 @@ def test_serializer_exposes_warning_and_source(workshop):
     assert data['performance_over_1'] is True
     assert 'PERFORMANCE_OVER_1' in data['warnings']
     assert data['qty_source_label'].startswith('实测')
+
+
+def test_api_report_without_end_time_counts_on_submission_day(api, two_turners, work_order):
+    """主链和移动端不传完工时间。报工只归属派工设备，撤销后重算应清零。"""
+    from apps.planning.models import WorkOrderOperation
+    from apps.production.models import WorkReport
+
+    eq1, eq2 = two_turners
+    WorkOrderOperation.objects.create(
+        work_order=work_order, seq=10, step_type='turning', equipment=eq1)
+    response = api.post('/api/v1/production/reports/', {
+        'work_order_id': work_order.pk, 'operation_seq': 10,
+        'step_type': 'turning', 'good_qty': 10, 'defect_qty': 1,
+    }, format='json')
+    assert response.status_code == 201
+    report = WorkReport.objects.get(work_order_id=work_order.pk)
+    day = timezone.localdate(report.created_at)
+    assert report.end_time is None
+    assert services.allocate_day_output(eq1, day) == (11, 10, 'MEASURED_BY_OPERATION')
+    assert services.allocate_day_output(eq2, day)[:2] == (0, 0)
+    report.status = 'revoked'
+    report.save(update_fields=['status'])
+    assert services.allocate_day_output(eq1, day)[:2] == (0, 0)
+
+
+def test_report_uses_completion_day_once_across_midnight(machine, work_order):
+    from apps.planning.models import WorkOrderOperation
+    from apps.production.models import WorkReport
+
+    WorkOrderOperation.objects.create(
+        work_order=work_order, seq=10, step_type='turning', equipment=machine)
+    day = timezone.localdate() - timedelta(days=2)
+    midnight = timezone.make_aware(datetime.combine(day + timedelta(days=1), time.min))
+    late = mk_report(work_order, 10, 7, 2, day)
+    missing = mk_report(work_order, 10, 4, 1, day)
+    WorkReport.objects.filter(pk=late.pk).update(created_at=midnight)
+    WorkReport.objects.filter(pk=missing.pk).update(created_at=midnight, end_time=None)
+    assert services.allocate_day_output(machine, day)[:2] == (9, 7)
+    assert services.allocate_day_output(machine, day + timedelta(days=1))[:2] == (5, 4)
+    WorkReport.objects.filter(pk=missing.pk).update(is_active=False)
+    assert services.allocate_day_output(machine, day + timedelta(days=1))[:2] == (0, 0)
+
+
+def test_equipment_free_operation_never_allocates_to_machine(machine, work_order):
+    from apps.planning.models import WorkOrderOperation
+
+    WorkOrderOperation.objects.create(
+        work_order=work_order, seq=10, step_type='turning', is_equipment_free=True)
+    day = timezone.localdate() - timedelta(days=1)
+    mk_report(work_order, 10, 4, 0, day)
+    assert services.allocate_day_output(machine, day)[:2] == (0, 0)
+
+
+def test_demo_report_keeps_its_own_device_and_yields_to_actual(two_turners, work_order):
+    from apps.planning.models import WorkOrderOperation
+    from apps.production.models import WorkReport
+
+    eq1, eq2 = two_turners
+    day = timezone.localdate() - timedelta(days=1)
+    for eq in two_turners:
+        mk_log(eq, EquipmentRunStatus.RUN, 0, 60)
+    WorkReport.objects.create(
+        code=f'DEMO-OEE-{day:%Y%m%d}-{eq1.code}', step_type='turning',
+        good_qty=15, defect_qty=1, end_time=timezone.make_aware(datetime.combine(day, time(10))))
+    assert services.allocate_day_output(eq1, day) == (16, 15, 'DEMO_SEED')
+    assert services.allocate_day_output(eq2, day)[:2] == (0, 0)
+    WorkOrderOperation.objects.create(
+        work_order=work_order, seq=10, step_type='turning', equipment=eq1)
+    mk_report(work_order, 10, 8, 0, day)
+    assert services.allocate_day_output(eq1, day) == (8, 8, 'MEASURED_BY_OPERATION')
+
+
+def test_summary_and_detail_agree_on_strict_threshold_and_source(machine):
+    from apps.equipment.serializers import OeeRecordSerializer
+
+    day = timezone.localdate()
+    for offset, qty in enumerate(('20.002', '25.000', '20.000')):
+        stat_date = day - timedelta(days=offset)
+        mk_log(machine, EquipmentRunStatus.RUN, 0, 60,
+               base=timezone.make_aware(datetime.combine(stat_date, time.min)))
+        services.build_oee_record(machine, stat_date, output_qty=Decimal(qty), good_qty=20)
+    summary = services.oee_summary(day, days=3)
+    assert summary['performance_over_1_count'] == 2  # 两条超限日记录
+    assert summary['equipment_count'] == 1
+    for row in summary['rows']:
+        rec = OeeRecord.objects.get(equipment=machine, stat_date=row['stat_date'])
+        detail = OeeRecordSerializer(rec).data
+        assert row['qty_source_label'] == detail['qty_source_label'] == '手工录入'
+        assert row['performance_over_1'] == detail['performance_over_1'] == (rec.performance > 1)
+        assert row['warnings'] == detail['warnings']
+        assert ('PERFORMANCE_OVER_1' in row['warnings']) == (rec.performance > 1)

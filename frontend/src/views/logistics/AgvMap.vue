@@ -5,7 +5,7 @@
         <div>
           <div class="am-title">AGV 地图动画</div>
           <div class="am-sub">
-            W6 · 在车间路网上回放每台车的实时走位　｜　路网 {{ nodes.length }} 节点 / {{ edges.length }} 边，距离单位毫米
+            回放已派车和执行中的任务。路网含 {{ nodes.length }} 个节点、{{ edges.length }} 条边，距离单位为毫米。
           </div>
         </div>
         <div class="am-kpi" v-if="routes.length">
@@ -16,10 +16,10 @@
       </div>
 
       <div class="am-toolbar">
-        <el-button type="primary" :disabled="!routes.length" @click="togglePlay">
+        <el-button type="primary" :disabled="!activeAgvCount" @click="togglePlay">
           {{ playing ? '暂停' : '播放' }}
         </el-button>
-        <el-button :disabled="!routes.length" @click="resetAnim">重置</el-button>
+        <el-button :disabled="!activeAgvCount" @click="resetAnim">重置</el-button>
         <span class="am-label">倍速</span>
         <el-radio-group v-model="rate" size="small">
           <el-radio-button :value="1">1×</el-radio-button>
@@ -33,7 +33,7 @@
           :min="0"
           :max="100"
           :step="0.5"
-          :disabled="!routes.length"
+          :disabled="!activeAgvCount"
           class="am-slider"
           @input="onScrub"
         />
@@ -157,15 +157,12 @@
 
       <div class="am-foot">
         <div>
-          动画按<b>计划里程 ÷ 车速 + 每趟装卸停留</b>推进（车速取 AGV 台账 mm/s；
-          装卸 2 分钟/趟由后端 <code>scheduling.DEFAULT_HANDLING_SECONDS</code> 下发，停了车就在工位不动）；
-          空驶段与载货段分别用灰色虚线与彩色实线表示。若某台车的起点与任务起点之间不可达，
-          该车按"停在原地"处理，不猜测路径。
+          预计用时为<b>行驶里程 ÷ 台账车速 + 各趟装卸时间</b>。{{ handlingText }}
+          灰色虚线表示空驶，彩色实线表示载货。车辆到达送货点后停留，路线不可达的车辆停在原地。
         </div>
         <div class="am-note">
-          「已派车」= 任务已派给这台车、但车还没点「开始」，台账里仍是空闲状态；点开始后才变运行中。
-          数据来源：`/logistics/road-nodes`、`/logistics/road-edges`、`/logistics/agvs`、
-          `/logistics/transport-tasks`（状态 assigned / running）。前端只做可视化，最短路由前端按路网现算，口径与后端 Dijkstra 一致。
+          派车后，车辆台账即显示运行中。搬运任务点击「开始」后才从「已派车」转为「执行中」。
+          回放从车辆登记位置出发，先执行已开始的任务，再按下发的计划时间行驶。没有计划时间的任务按优先级和编号排列。
         </div>
       </div>
     </div>
@@ -325,6 +322,15 @@ function shortest(fromCode, toCode) {
 // ---------------- 每台车的路线 ----------------
 const runningStatuses = ['assigned', 'running']
 
+function compareTasks(a, b) {
+  // 调度会优化同一台车的任务顺序，不能再用原始优先级覆盖已下发的计划。
+  if (a.status !== b.status) return a.status === 'running' ? -1 : 1
+  if (!!a.plan_start !== !!b.plan_start) return a.plan_start ? -1 : 1
+  return String(a.plan_start || '').localeCompare(String(b.plan_start || ''))
+    || a.priority - b.priority
+    || a.code.localeCompare(b.code)
+}
+
 const routes = computed(() => {
   const list = []
   const activeAgvs = agvs.value.filter((a) => a.is_active !== false)
@@ -332,8 +338,7 @@ const routes = computed(() => {
   activeAgvs.forEach((agv, idx) => {
     const myTasks = tasks.value
       .filter((t) => t.agv_code === agv.code && runningStatuses.includes(t.status))
-      .sort((a, b) => (a.priority - b.priority)
-        || String(a.plan_start || '').localeCompare(String(b.plan_start || '')))
+      .sort(compareTasks)
 
     const legs = []
     let cur = agv.current_node_code
@@ -351,7 +356,7 @@ const routes = computed(() => {
         legs.push({ type: 'empty', codes: seg.codes, mm: seg.mm, task: t.code })
         totalMm += seg.mm
       }
-      // 载货：任务起点 → 任务终点。到手卸货 + 下一趟装货的停留挂在载货段末尾
+      // 每趟的装卸合计记在本趟载货段末尾，最后一趟也要计入。
       const seg2 = shortest(t.from_node_code, t.to_node_code)
       if (!seg2) { ok = false; break }
       legs.push({
@@ -592,10 +597,11 @@ const rows = computed(() =>
   routes.value.map((r) => ({
     code: r.code,
     color: r.color,
-    // 台账里 status 只在"开始执行"时才改成 running，已派车但没开工的车仍是 idle。
-    // 直接显示"空闲"会和右边的任务序列自相矛盾，所以这种情况单独标成"已派车"
-    statusLabel: (r.status === 'idle' && r.tasks.length) ? '已派车' : (r.status_label || r.status),
-    statusType: (r.status === 'idle' && r.tasks.length) ? 'primary' : statusTypeOf(r.status),
+    // 有任务时展示当前任务状态，没任务时展示台账状态。
+    statusLabel: r.tasks.length
+      ? (r.tasks[0].status === 'running' ? '执行中' : '已派车')
+      : (r.status_label || r.status),
+    statusType: r.tasks[0]?.status === 'assigned' ? 'primary' : statusTypeOf(r.status),
     battery: r.battery.toFixed(0),
     node: r.node,
     tasks: r.tasks,
@@ -603,13 +609,21 @@ const rows = computed(() =>
   }))
 )
 
+const handlingText = computed(() => {
+  const times = tasks.value.map((t) => t.handling_seconds)
+  if (times.some((t) => t == null)) return '未提供装卸时间的任务仅计算行驶时间。'
+  if (times.length && new Set(times).size === 1) return `每趟装卸停留 ${fmtDuration(times[0])}。`
+  return '装卸时长由搬运任务接口提供。'
+})
+
 const hintText = computed(() => {
   if (loading.value) return '正在加载路网与车辆'
-  if (!nodes.value.length) return '路网为空：先跑 seed_road_network（或联系 D 检查 lg_road_node / lg_road_edge）'
-  if (!activeAgvCount.value) return '当前没有已派车任务。去「调度工作台」生成方案并下发，或先跑 demo_w5_schedule --reset --tasks 6'
+  if (!nodes.value.length) return '路网为空，请先用 import_road_network 导入节点和道路。'
+  if (!tasks.value.length) return '当前没有已派车或执行中的任务。请在「调度工作台」生成并下发方案，再刷新地图。'
+  if (!activeAgvCount.value) return '没有可回放的路线，请检查车辆位置和路网连通性。'
   if (!playing.value && elapsed.value === 0) return '点「播放」开始回放；灰色虚线是空驶，彩色实线是载货'
-  if (elapsed.value >= maxSeconds.value) return '全部车辆已到达终点，点「重置」可再放一遍'
-  return '按计划里程 ÷ 车速推进，每趟装卸停留 2 分钟（与调度同口径）'
+  if (elapsed.value >= maxSeconds.value) return '回放结束，点「重置」可再放一遍'
+  return `车辆在送货点停留时，里程保持不变，时间进度继续推进。${handlingText.value}`
 })
 
 function fmtDuration(sec) {
@@ -619,20 +633,31 @@ function fmtDuration(sec) {
 }
 
 // ---------------- 数据 ----------------
+// StandardPagination 最多返回 200 条。按实际收到的条数判断还有没有下一页。
+async function fetchAllPages(fetchPage, params = {}) {
+  const items = []
+  for (let page = 1; ; page += 1) {
+    const { results = [], count = 0 } = await fetchPage({ ...params, page, page_size: 200 })
+    items.push(...results)
+    if (!results.length || items.length >= count) return items
+  }
+}
+
 async function load() {
   loading.value = true
   try {
-    const [nodePage, edgePage, agvPage, taskPage] = await Promise.all([
-      fetchRoadNodes({ page: 1, page_size: 200 }),
-      fetchRoadEdges({ page: 1, page_size: 500 }),
-      fetchAgvs({ page: 1, page_size: 100 }),
-      // 后端 status 是精确匹配（不支持逗号多值），所以取回来在前端筛
-      fetchTransportTasks({ page: 1, page_size: 300 })
+    const [nodeList, edgeList, agvList, assigned, running] = await Promise.all([
+      fetchAllPages(fetchRoadNodes, { is_active: true }),
+      fetchAllPages(fetchRoadEdges, { is_active: true }),
+      fetchAllPages(fetchAgvs, { is_active: true }),
+      fetchAllPages(fetchTransportTasks, { status: 'assigned', ordering: 'code' }),
+      fetchAllPages(fetchTransportTasks, { status: 'running', ordering: 'code' })
     ])
-    nodes.value = nodePage.results || []
-    edges.value = edgePage.results || []
-    agvs.value = agvPage.results || []
-    tasks.value = (taskPage.results || []).filter((t) => runningStatuses.includes(t.status))
+    nodes.value = nodeList
+    edges.value = edgeList
+    agvs.value = agvList
+    // 两个请求之间开始执行的任务可能出现两次，优先保留 running。
+    tasks.value = [...new Map([...assigned, ...running].map((t) => [t.code, t])).values()]
   } catch (e) {
     console.error('[AgvMap] 加载失败', e)
     ElMessage.error('路网或车辆数据加载失败，请检查后端服务')

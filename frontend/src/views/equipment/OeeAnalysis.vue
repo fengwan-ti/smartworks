@@ -17,11 +17,11 @@
         <el-option :value="7" label="近 7 天" />
         <el-option :value="30" label="近 30 天" />
       </el-select>
-      <el-checkbox v-model="includeExcluded" size="small" style="margin-left: 8px">
+      <el-checkbox v-model="includeExcluded" size="small" style="margin-left: 8px" @change="() => load(false)">
         含不计入设备
       </el-checkbox>
       <div style="margin-left: auto; display: flex; gap: 8px">
-        <el-button size="small" :loading="loading" @click="load(true)">刷新</el-button>
+        <el-button size="small" :loading="loading" @click="load(false)">刷新</el-button>
         <el-button size="small" type="primary" :loading="computing" @click="onCompute">
           重算所选日
         </el-button>
@@ -40,13 +40,13 @@
         <div class="sw-metric__value">{{ pct(kpi.availability) }}</div>
         <div class="sw-metric__foot">运行 / 计划</div>
       </div>
-      <div class="sw-metric" :class="{ 'sw-metric--warn': kpi.performance > 1.0001 }">
+      <div class="sw-metric" :class="{ 'sw-metric--warn': kpi.performance > 1 }">
         <div class="sw-metric__label">性能 P</div>
         <div class="sw-metric__value">{{ pct(kpi.performance) }}</div>
         <div class="sw-metric__foot">
           产出 / 理论产出
           <span v-if="overPerfRows.length" class="sw-warn-text">
-            · {{ overPerfRows.length }} 台 P&gt;1
+            · {{ overPerfCodes.length }} 台 P&gt;1
           </span>
         </div>
       </div>
@@ -66,10 +66,10 @@
       show-icon
     >
       <template #title>
-        <strong>{{ overPerfRows.length }} 台设备性能 P &gt; 100%</strong>
+        <strong>{{ overPerfCodes.length }} 台设备性能 P &gt; 100%，共 {{ overPerfRows.length }} 条异常记录</strong>
         <span class="sw-oee-warn__sub">
-          （{{ overPerfCodes }}）：产能定额填低了。OEE 按实算不截断，
-          请核对这些设备能力表的「产能(件/小时)」—— 这不是效率高的好消息
+          涉及 {{ overPerfCodes.join('、') }}，异常日期为 {{ overPerfDates }}。
+          P 与 OEE 按实际计算值显示，请核对产能定额、运行时长和报工归属。
         </span>
       </template>
     </el-alert>
@@ -79,7 +79,7 @@
       <div class="sw-card">
         <div class="sw-toolbar">
           <strong style="font-size: 14px">设备 OEE 对比</strong>
-          <span class="sw-sub" style="margin-left: 8px">按 OEE 升序，最差的在最上面</span>
+          <span class="sw-sub" style="margin-left: 8px">按计划分钟加权，OEE 从低到高排列</span>
         </div>
         <div ref="rankEl" class="sw-chart"></div>
       </div>
@@ -96,7 +96,7 @@
             @change="renderTimeChart"
           >
             <el-option
-              v-for="row in rows"
+              v-for="row in equipmentRows"
               :key="row.equipment_code"
               :value="row.equipment_code"
               :label="`${row.equipment_code} ${row.equipment_name}`"
@@ -112,10 +112,10 @@
       <div class="sw-toolbar">
         <strong style="font-size: 14px">明细</strong>
         <span class="sw-sub" style="margin-left: 8px">
-          P 超过 100% 标黄：说明理论产能定额填低了，是数据问题不是好消息
+          P 超过 100% 的记录标黄，每台设备每天一条
         </span>
       </div>
-      <el-table :data="rows" size="small" empty-text="这一天没有 OEE 记录，点右上角「重算当天」">
+      <el-table :data="rows" size="small" empty-text="所选日期范围没有 OEE 记录，可点击右上角「重算所选日」">
         <el-table-column prop="stat_date" label="日期" width="110" />
         <el-table-column label="设备" min-width="150">
           <template #default="{ row }">
@@ -154,13 +154,13 @@
         <el-table-column label="A" width="80">
           <template #default="{ row }">{{ pct(row.availability) }}</template>
         </el-table-column>
-        <el-table-column label="P" width="110">
+        <el-table-column label="P" width="130">
           <template #default="{ row }">
-            <span :class="{ 'sw-warn-text': row.performance > 1.0001 }">
-              {{ pct(row.performance) }}
+            <span :class="{ 'sw-warn-text': isOverPerf(row) }">
+              {{ performanceLabel(row) }}
             </span>
             <el-tag
-              v-if="row.performance > 1.0001"
+              v-if="isOverPerf(row)"
               size="small"
               type="warning"
               effect="dark"
@@ -232,7 +232,10 @@ function todayStr() {
 
 function pct(v) {
   const n = Number(v || 0)
-  return `${(n * 100).toFixed(1)}%`
+  // 快照保留四位小数，1.0001 应显示 100.01%，避免告警行看起来恰好是 100%。
+  if (n > 1 && n < 1.00005) return '>100%'
+  const digits = n > 1 && n < 1.001 ? 2 : 1
+  return `${(n * 100).toFixed(digits)}%`
 }
 
 function fmtQty(v) {
@@ -247,13 +250,27 @@ function oeeTag(v) {
   return 'danger'
 }
 
-/** P>1 的行：要顶到页面最前面，不能只靠表格里一个小黄字 */
-const overPerfRows = computed(() =>
-  rows.value.filter((r) => Number(r.performance || 0) > 1.0001)
-)
+/** 兼容小数字符串，以及精度高于日快照的后端告警。 */
+function isOverPerf(row) {
+  return Number(row.performance) > 1 || row.performance_over_1 === true ||
+    (Array.isArray(row.warnings) && row.warnings.includes('PERFORMANCE_OVER_1'))
+}
+
+function performanceLabel(row) {
+  if (isOverPerf(row) && Number(row.performance) <= 1) return '>100%'
+  return pct(row.performance)
+}
+
+// 一台设备在多天超限，只计一台，保留全部日记录供核对。
+const overPerfRows = computed(() => rows.value.filter(isOverPerf))
 const overPerfCodes = computed(() =>
-  overPerfRows.value.map((r) => r.equipment_code).join('、')
+  [...new Set(overPerfRows.value.map((r) => r.equipment_code))]
 )
+const overPerfDates = computed(() => {
+  const dates = [...new Set(overPerfRows.value.map((r) => r.stat_date))].sort()
+  if (dates.length <= 3) return dates.join('、')
+  return `${dates[0]} 至 ${dates[dates.length - 1]} 期间的 ${dates.length} 天`
+})
 
 function qtySourceLabel(row) {
   if (row.qty_source_label) return row.qty_source_label
@@ -297,6 +314,20 @@ function weighted(rows, field) {
   return w > 0 ? sum / w : 0
 }
 
+// 图表与下拉框共用按设备分组的日快照，排名与总览使用相同的时间权重。
+const equipmentRows = computed(() => {
+  const groups = new Map()
+  for (const row of rows.value) {
+    if (!groups.has(row.equipment_code)) groups.set(row.equipment_code, [])
+    groups.get(row.equipment_code).push(row)
+  }
+  return [...groups.values()].map((group) => ({
+    equipment_code: group[0].equipment_code,
+    equipment_name: group[0].equipment_name,
+    oee: weighted(group, 'oee')
+  })).sort((a, b) => a.oee - b.oee)
+})
+
 /**
  * 当天没有 OEE 记录时（早班还没跑完、或演示数据只到昨天），自动落到最近有数据的一天。
  * 不做这一步，晚上/清晨打开页面就是 0.0%，看起来像功能坏了 —— 这比数字不准更伤。
@@ -327,15 +358,14 @@ async function load(autoFallback = true) {
     kpi.availability = weighted(rows.value, 'availability')
     kpi.performance = weighted(rows.value, 'performance')
     kpi.quality = weighted(rows.value, 'quality')
-    kpi.equipmentCount = data.equipment_count || 0
+    kpi.equipmentCount = equipmentRows.value.length
     // 有行不等于有数据：当天记录可能是 planned=0 的空壳（早班还没开始计时），
     // 这时候 overall_oee 必然是 0，不能当成「有数据」。
     empty = !rows.value.some((r) => Number(r.planned_minutes) > 0)
 
     // 默认选 OEE 最低的那台：演示时先看最差的，才有话可说
-    if (!selectedCode.value && rows.value.length) {
-      const worst = [...rows.value].sort((a, b) => a.oee - b.oee)[0]
-      selectedCode.value = worst.equipment_code
+    if (!equipmentRows.value.some((row) => row.equipment_code === selectedCode.value)) {
+      selectedCode.value = equipmentRows.value[0]?.equipment_code || ''
     }
     await nextTick()
     renderRankChart()
@@ -359,7 +389,7 @@ async function load(autoFallback = true) {
 async function onCompute() {
   computing.value = true
   try {
-    const res = await computeOee({ stat_date: statDate.value })
+    const res = await computeOee({ stat_date: statDate.value, include_excluded: includeExcluded.value })
     ElMessage.success(`已重算 ${res.count} 台设备（${res.stat_date}）`)
     await load(false)
   } catch (e) {
@@ -373,21 +403,10 @@ function renderRankChart() {
   if (!rankEl.value) return
   if (!rankChart) rankChart = echarts.init(rankEl.value)
 
-  // 同一天多台设备时按设备聚合；多天时取各自平均
-  const byEq = new Map()
-  rows.value.forEach((r) => {
-    const k = r.equipment_code
-    if (!byEq.has(k)) {
-      byEq.set(k, { name: `${r.equipment_code} ${r.equipment_name}`, oee: [] })
-    }
-    byEq.get(k).oee.push(Number(r.oee || 0))
-  })
-  const items = [...byEq.values()]
-    .map((v) => ({
-      name: v.name,
-      value: v.oee.reduce((a, b) => a + b, 0) / v.oee.length
-    }))
-    .sort((a, b) => a.value - b.value)
+  const items = equipmentRows.value.map((row) => ({
+    name: `${row.equipment_code} ${row.equipment_name}`,
+    value: row.oee
+  }))
 
   rankChart.setOption(
     {
@@ -395,16 +414,17 @@ function renderRankChart() {
       tooltip: {
         trigger: 'axis',
         axisPointer: { type: 'shadow' },
-        valueFormatter: (v) => `${(v * 100).toFixed(1)}%`
+        valueFormatter: pct
       },
       xAxis: {
         type: 'value',
-        max: 1,
+        max: ({ max }) => max > 1 ? Math.ceil(max * 10) / 10 : 1,
         axisLabel: { formatter: (v) => `${Math.round(v * 100)}%` },
         splitLine: { lineStyle: { color: '#EEE' } }
       },
       yAxis: {
         type: 'category',
+        inverse: true,
         data: items.map((i) => i.name),
         axisLabel: { fontSize: 11 }
       },
@@ -421,7 +441,7 @@ function renderRankChart() {
           label: {
             show: true,
             position: 'right',
-            formatter: (p) => `${(p.value * 100).toFixed(1)}%`,
+            formatter: (p) => pct(p.value),
             fontSize: 11
           }
         }
@@ -471,7 +491,7 @@ function renderTimeChart() {
             textStyle: { fontSize: 12, fontWeight: 'normal', color: '#5C5850' }
           },
           {
-            text: `${(Number(r.oee || 0) * 100).toFixed(1)}%`,
+            text: pct(r.oee),
             left: 'center',
             top: '38%',
             textAlign: 'center',

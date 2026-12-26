@@ -4,6 +4,10 @@
 > 覆盖周次：**W6（11-23~11-29）**、**W7（11-30~12-06）**
 > 分支：`dw3`　代码与文档同仓，文档正文在 `docs/role-d-w7/`
 
+**2026-12-26 验收进度**　[PR #3](https://github.com/fengwan-ti/smartworks/pull/3) 的 7 个冲突已在 `a65c363` 解决，`f299261` 将 `main`（`dd687f9`）同步到 `dw3`，`d670f87` 完成 D-3 至 D-5。PR 仍打开，待 A 验收并合入 `main`。设备台账、AGV 台账、三率 OEE 使用 D 版，库龄分析使用 main 版。
+
+12-26 原分支复测 326 项通过。增加 16 项回归后，后端全量结果为 **342 passed in 310.48s**。A 在 11-30 跑通的主链本次复测 **26/26 步**。下方交接单、章节和截图保留各自交付时的记录，当前演示流程见第四节。
+
 ---
 
 ## 一、这两周做了什么（一句话版）
@@ -22,9 +26,11 @@
 
 | 文件 | 用途 |
 |---|---|
+| [D 验收补充（12-26）](D-验收补充-20261226.md) | 本次修复、页面入口和复测命令 |
 | `00-总览-W6W7交付了什么.md` | 两周总览：做了什么、缺什么、演示命令、数字口径 |
 | `00-W7完成清单.md` | W7 逐项完成度（含未做的项与原因） |
-| `交接材料/D-交接单-W6W7-20261214.md` | **正式交接单**：13 条逐项证据表 + 表/接口/页面/遗留四问 |
+| `交接材料/D-交接单-W6W7-20261214.md` | **正式交接单**，15 项证据和表、接口、页面、遗留问题四问 |
+| [PR #3 冲突解决说明](PR3-冲突解决说明-20261214.md) | 12-14 的逐项合并记录与页面验收证据 |
 | `01-W7依赖清单-向谁要什么.md` | 找 A / B / C / 老师分别要什么、为什么卡、优先级 |
 
 ### 2. 四份课程文档（D 负责的章节）
@@ -43,8 +49,8 @@
 |---|---|---|
 | `交接材料/D-接口与表变更清单-W7.md` | A | 6 条新路由 / 2 张新表 / 3 处字段变更 / 6 个新错误码，可直接贴进 `api-contract.md` |
 | `交接材料/D-W6菜单与迁移清单.md` | A | 2 个迁移、1 条菜单、1 个新页面的上线顺序 |
-| `交接材料/D-OEE产量归集与equipment_id需求.md` | C | 为什么要给 `WorkReport` 加 `equipment_id`，不加时 OEE 只能近似 |
-| `交接材料/D-口径确认单-给B.md` | B | 排产设备分配、换型时间实测与否、`seq` 稳定性 |
+| `交接材料/D-OEE产量归集与equipment_id需求.md` | C | 初版提议，后续已改用排产工序的设备字段 |
+| `交接材料/D-口径答复-给B-最终版.md` | B | 排产设备分配、换型时间实测与否、`seq` 稳定性 |
 
 ### 4. 验收证据
 
@@ -67,28 +73,37 @@
 | OEE 分析页 | `frontend/src/views/equipment/OeeAnalysis.vue`（`/#/equipment/oee`） |
 | AGV 地图动画页 | `frontend/src/views/logistics/AgvMap.vue`（`/#/logistics/agv-map`） |
 | 演示数据命令 | `seed_w7_oee`、`check_tool_life` |
-| 测试 | `backend/apps/equipment/tests/test_w7_oee.py`（20 条，全仓 244 条通过） |
+| 测试 | `backend/apps/equipment/tests/test_w7_oee.py`、`backend/apps/equipment/tests/test_oee_demo_safety.py`、`backend/apps/logistics/tests/test_w3_transport.py` |
+
+设备迁移位于 `backend/apps/equipment/migrations/`，按以下顺序执行。
+
+| 文件 | 用途 |
+|---|---|
+| `0005_equipmentstatuslog_oeerecord.py` | 建立设备状态流水和 OEE 日快照两张表 |
+| `0006_equipment_last_tool_change_at_and_more.py` | 添加刀具寿命、上次换刀时间和换刀工单标识 |
+| `0007_oeerecord_qty_source.py` | 记录 OEE 产量来源 |
 
 ## 四、演示怎么跑
 
-```bash
-# 1) OEE 演示数据（固定种子，结果可复现）
-python manage.py seed_w7_oee --days 7 --reset --seed 20261214
+已准备好数据时，直接运行 `scripts\3-启动系统.bat`，使用前端 `http://localhost:5173` 和后端 8000，演示停用 8090 网关。启动脚本会结束占用 5173 或 8000 的进程，请先确认这两个端口可用。
 
-# 2) 刀具寿命扫描（不开单，只看）
-python manage.py check_tool_life --dry-run
+需要重新准备样本时，在已安装依赖、初始化基础数据的**独立演示库**上，从仓库根目录运行以下命令。`demo_w5_schedule --reset` 会删除所有手工搬运任务，`--apply` 会实际下发计划。
 
-# 3) 调度演示（6 单 3 车）
-python manage.py seed_agvs --keep-battery
-python manage.py demo_w5_schedule --reset --tasks 6
+```bat
+.venv\Scripts\python.exe backend\manage.py migrate
+.venv\Scripts\python.exe backend\manage.py seed_w7_oee --days 7 --seed 20261214
+.venv\Scripts\python.exe backend\manage.py check_tool_life --dry-run
+.venv\Scripts\python.exe backend\manage.py seed_agvs --keep-battery
+.venv\Scripts\python.exe backend\manage.py demo_w5_schedule --reset --tasks 6 --apply
+scripts\3-启动系统.bat
 ```
 
-页面：`/#/equipment/oee`、`/#/logistics/agv-map`（admin / admin123）。
+登录后查看 [OEE 分析](http://localhost:5173/#/equipment/oee) 和 [AGV 回放](http://localhost:5173/#/logistics/agv-map)。`scripts/check_agv_replay.py` 可复核回放顺序、装卸停留和预计用时。`scripts/walk_main_chain.py` 会实际执行领料、报工、入库和发货等业务操作，应在演示库中单独运行。
 
 ## 五、口径说明（评审容易被问）
 
-- **OEE 产量是近似归集**：`WorkReport` 没有 `equipment_id`，现用 `step_type` 桥接，同工序多设备按运行分钟分摊。加了字段才能改实测。
-- **换型时间是估算**：30 对换型全为估算值，等 B 给实测数据。
-- **AGV 地图演的是方案不是实测**：时间 = 计划里程 ÷ 台账车速，不含装卸停留。
+- **产量归属**　有效正常报工按本地完工日统计，未填 `end_time` 时按提交日统计。通过工单和工序序号找到排产工序的 `equipment_id`。不占设备的工序跳过，缺少工单、工序或设备映射时按工序能力和运行分钟分摊。明细中的 `qty_source` 区分直接归集、近似、混合和演示数据。
+- **性能告警**　P 超过 100% 时保留计算值并提示核对。多日页面按设备去重，另列异常日期和记录数。12-26 临时样本中，同一设备两天的 P 为 100.01% 和 147%，页面显示 1 台设备、2 条异常记录。
+- **换型时间**　30 对换型均为估算值。
+- **AGV 地图**　回放调度计划。先执行已开始的任务，再按计划时间排序，未排时的任务按优先级和编号排列。每趟计算空驶及载货里程除以车速，再加一次装卸停留（当前 120 秒）。并行车辆取最长用时。12-26 浏览器实测六单三车约 327 秒。
 - **6 单演示基线会浮动**：取决于 AGV-03 起始停放点，基线 866.7~878.7 s，缩短约 62%，报告一律写"约 62%"。
-- **跨模块主干**「领料→AGV→开工」不在本包内的测试范围（W7 时点尚未联调）。
