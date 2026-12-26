@@ -1,5 +1,5 @@
 <template>
-  <div class="sw-page">
+  <div class="sw-page am-page">
     <div class="sw-card">
       <div class="am-head">
         <div>
@@ -44,14 +44,33 @@
         <el-checkbox v-model="showNodes" size="small">路网节点</el-checkbox>
       </div>
 
-      <div class="am-hint">
+      <div class="am-hint" :class="{ 'is-playing': playing }">
         <span class="dot-mark"></span>
         {{ hintText }}
       </div>
 
       <div class="am-canvas" v-loading="loading">
+        <div class="am-readout am-forge" aria-hidden="true">
+          <b>{{ !activeAgvCount ? '待命' : playing ? '回放中' : elapsed >= maxSeconds ? '回放结束' : elapsed ? '已暂停' : '就绪' }}</b>
+          {{ rate }}×
+        </div>
+        <svg class="am-compass am-forge" viewBox="0 0 48 62" aria-label="上方为北">
+          <text x="24" y="10" text-anchor="middle" fill="currentColor">N</text>
+          <circle cx="24" cy="37" r="17" fill="none" stroke="currentColor" opacity=".45" />
+          <path d="M2 37h9m26 0h9M24 50v9" fill="none" stroke="currentColor" />
+          <path d="M24 15l8 32-8-6-8 6Z" fill="currentColor" />
+          <path d="M24 22l5 20-5-4Z" fill="#10171a" />
+        </svg>
         <svg :viewBox="viewBox" class="am-svg" preserveAspectRatio="xMidYMid meet">
+          <g v-if="nodes.length" class="am-forge am-scale" :transform="`translate(${PAD} ${scaleInfo.s * (bounds.y1 - bounds.y0) + PAD + 45})`">
+            <path :d="`M0 -5V0H${scaleBar.width}V-5 M${scaleBar.width / 2} 0V-3`" fill="none" stroke="currentColor" />
+            <text :x="scaleBar.width + 7" y="2" fill="currentColor">{{ scaleBar.label }}</text>
+          </g>
           <!-- 底图：通道 -->
+          <g class="am-forge" stroke="#39484c" stroke-width="7" stroke-linecap="round">
+            <line v-for="(e, i) in edgeLines" :key="'rail' + i"
+                  :x1="e.x1" :y1="e.y1" :x2="e.x2" :y2="e.y2" />
+          </g>
           <line
             v-for="(e, i) in edgeLines"
             :key="'e' + i"
@@ -59,56 +78,81 @@
             :y1="e.y1"
             :x2="e.x2"
             :y2="e.y2"
-            stroke="#E1E7ED"
+            stroke="var(--am-road, #E1E7ED)"
             :stroke-width="2"
             :stroke-dasharray="e.bidi ? '' : '7 6'"
           />
 
           <!-- 每台车走过的轨迹（按段上色：空驶虚线 / 载货实线） -->
           <template v-if="showTrail">
-            <polyline
-              v-for="(leg, i) in trailLegs"
-              :key="'t' + i"
-              :points="leg.points"
-              fill="none"
-              :stroke="leg.type === 'empty' ? '#B0BEC5' : leg.color"
-              :stroke-width="leg.type === 'empty' ? 3 : 5"
-              :stroke-dasharray="leg.type === 'empty' ? '10 8' : ''"
-              stroke-linejoin="round"
-              stroke-linecap="round"
-              opacity="0.55"
-            />
+            <g v-for="(leg, i) in trailLegs" :key="'t' + i" fill="none"
+               stroke-linejoin="round" stroke-linecap="round">
+              <polyline :points="leg.points"
+                        :stroke="leg.type === 'empty' ? 'var(--am-empty, #B0BEC5)' : leg.color"
+                        :stroke-width="leg.type === 'empty' ? 3 : 5"
+                        :stroke-dasharray="leg.type === 'empty' ? '10 8' : ''"
+                        :opacity="leg.flowOffset == null ? 0.55 : 0.85" />
+              <polyline v-if="leg.flowOffset != null" class="am-flow" :points="leg.points"
+                        stroke="var(--am-flow, #fff)" stroke-width="2" stroke-dasharray="7 21"
+                        :stroke-dashoffset="leg.flowOffset" aria-hidden="true" />
+            </g>
           </template>
 
           <!-- 路网节点 -->
           <g v-if="showNodes">
-            <circle
-              v-for="n in nodes"
-              :key="'n' + n.code"
-              :cx="px(n.code).x"
-              :cy="px(n.code).y"
-              :r="n.node_type === 'dock' ? 5 : n.node_type === 'charger' ? 4.5 : 3"
-              :fill="n.node_type === 'dock' ? '#0F9DA8' : n.node_type === 'charger' ? '#27AE60' : '#B7C2CE'"
-            />
+            <g v-for="n in nodes" :key="'n' + n.code" :transform="`translate(${px(n.code).x} ${px(n.code).y})`">
+              <title>{{ n.code }} {{ n.name }}</title>
+              <circle class="am-classic" :r="n.node_type === 'dock' ? 5 : n.node_type === 'charger' ? 4.5 : 3"
+                      :fill="n.node_type === 'dock' ? '#0F9DA8' : n.node_type === 'charger' ? '#27AE60' : '#B7C2CE'" />
+              <g class="am-forge">
+                <g v-if="n.node_type === 'dock'">
+                  <path d="M-4-8H4L8-4V4L4 8H-4L-8 4V-4Z" fill="#182220" stroke="#efb761" stroke-width="1.5" />
+                  <rect x="-3" y="-3" width="6" height="6" fill="#efb761" />
+                </g>
+                <g v-else-if="n.node_type === 'charger'">
+                  <circle r="9" fill="#102923" stroke="#52c9b0" stroke-width="1.5" />
+                  <path fill="#52c9b0" d="M2-7L-5 1H-1L-2 7L5-1H1Z" />
+                </g>
+                <circle v-else r="3.5" fill="#192426" stroke="#98aaa8" stroke-width="1.6" />
+              </g>
+            </g>
+            <g class="am-forge am-node-code">
+              <text v-for="label in stationLabels" :key="label.code" :x="label.x" :y="label.y"
+                    text-anchor="middle">{{ label.code }}</text>
+            </g>
           </g>
 
           <!-- 任务起终点（有任务的才画，避免图上太乱） -->
-          <g v-for="p in taskPins" :key="'p' + p.code">
+          <g v-for="p in taskPins" :key="p.type + p.code">
             <circle :cx="px(p.code).x" :cy="px(p.code).y" :r="11" fill="none"
-                    :stroke="p.type === 'from' ? '#E17B2A' : '#162E58'" stroke-width="2" opacity="0.6" />
+                    :stroke="p.type === 'from' ? 'var(--am-pick, #E17B2A)' : 'var(--am-drop, #162E58)'"
+                    stroke-width="2" opacity="0.7" />
           </g>
 
           <!-- AGV 当前位置 -->
           <g v-for="f in frames" :key="'a' + f.code" class="am-agv">
             <circle :cx="f.x" :cy="f.y" :r="16" :fill="f.color" opacity="0.16" />
-            <rect :x="f.x - 9" :y="f.y - 7" width="18" height="14" rx="4"
+            <g v-if="f.dwell" :transform="`translate(${f.x} ${f.y}) rotate(-90)`" fill="none">
+              <circle r="16" stroke="var(--am-surface, white)" stroke-width="4" />
+              <circle r="16" :stroke="f.color" stroke-width="2.5" opacity="0.2" />
+              <circle r="16" :stroke="f.color" stroke-width="2.5" stroke-linecap="round"
+                      pathLength="100" stroke-dasharray="100" :stroke-dashoffset="100 - f.dwell.pct" />
+            </g>
+            <rect class="am-classic" :x="f.x - 9" :y="f.y - 7" width="18" height="14" rx="4"
                   :fill="f.color" stroke="#fff" stroke-width="2" />
+            <g class="am-forge" :transform="`translate(${f.x} ${f.y})`" :color="f.color">
+              <path d="M-9-10H9V10H-9Z" fill="#0c1315" stroke="currentColor" />
+              <path d="M-8-8H8M-8 8H8" stroke="currentColor" stroke-dasharray="2 1.5" stroke-width="2" />
+              <path d="M-9-7H9L12-4V4L9 7H-9L-12 4V-4Z" fill="currentColor" stroke="#10171a" />
+              <path d="M-9-3V3M9-3V3" stroke="#11191b" stroke-width="2" />
+              <path d="M-7-5H7" stroke="#fff" stroke-opacity=".5" />
+            </g>
             <text :x="f.x" :y="f.y + 3.5" text-anchor="middle" class="am-agv-id" fill="#fff">
               {{ f.seq }}
             </text>
-            <text :x="f.x" :y="f.y + (f.seq % 2 === 0 ? 24 : -13)"
+            <text :x="f.x" :y="f.y + (f.seq % 2 === 0 ? 29 : -21)"
                   text-anchor="middle" class="am-agv-label" :fill="f.color">
-              {{ f.code }}
+              {{ f.code }}{{ f.dwell ? ' 装卸' : '' }}
             </text>
           </g>
         </svg>
@@ -120,6 +164,8 @@
           <span><i class="line-dash"></i>单向</span>
           <span><i class="line-empty"></i>空驶段</span>
           <span><i class="line-loaded"></i>载货段</span>
+          <span class="am-forge"><i class="dot pickup"></i>取货点</span>
+          <span class="am-forge"><i class="dot dropoff"></i>送货点</span>
         </div>
       </div>
 
@@ -137,9 +183,16 @@
             <i class="swatch" :style="{ background: r.color }"></i>{{ r.code }}
           </span>
           <span class="c2">
-            <el-tag size="small" :type="r.statusType" effect="plain">{{ r.statusLabel }}</el-tag>
+            <el-tag v-if="r.dwell" class="am-countdown" size="small" type="warning" effect="plain">
+              装卸 {{ r.dwell.remaining }} 秒
+            </el-tag>
+            <el-tag v-else size="small" :type="r.statusType" effect="plain">{{ r.statusLabel }}</el-tag>
           </span>
-          <span class="c3">{{ r.battery }}%</span>
+          <span class="c3">
+            <i class="am-forge am-battery" :class="{ low: Number(r.battery) <= 10 }" aria-hidden="true">
+              <i :style="{ width: r.battery + '%' }"></i>
+            </i>{{ r.battery }}%
+          </span>
           <span class="c4">
             <template v-if="r.tasks.length">
               <span v-for="(t, i) in r.tasks" :key="t.code" class="am-chip">
@@ -206,10 +259,11 @@ const showNodes = ref(true)
 const playing = ref(false)
 const rate = ref(2)
 const elapsed = ref(0)        // 动画内经过的秒数（已乘倍速前的时间）
-let rafId = 0
-let lastTs = 0
+let rafId = null
+let lastTs = null
 
 const COLORS = ['#E17B2A', '#0F9DA8', '#7B1FA2', '#C0392B', '#2E7D32', '#546E7A']
+  .map((color, i) => `var(--am-vehicle-${i + 1}, ${color})`)
 
 // ---------------- 坐标换算（与路径规划页同一套） ----------------
 const PAD = 60
@@ -234,6 +288,15 @@ const scaleInfo = computed(() => {
 const viewBox = computed(() => {
   const { s, b } = scaleInfo.value
   return `0 0 ${(b.x1 - b.x0) * s + PAD * 2} ${(b.y1 - b.y0) * s + PAD * 2}`
+})
+
+// 保持比例尺和路网共用 mm 到 SVG 坐标的换算，换路网后仍显示真实距离。
+const scaleBar = computed(() => {
+  const s = scaleInfo.value.s
+  const maxMm = 100 / s
+  const unit = 10 ** Math.floor(Math.log10(maxMm))
+  const mm = [5, 2, 1].find((n) => n * unit <= maxMm) * unit
+  return { width: mm * s, label: mm >= 1000 ? mm / 1000 + ' m' : mm + ' mm' }
 })
 
 const nodeMap = computed(() => {
@@ -479,17 +542,36 @@ function pointOnLeg(leg, ratio) {
   return { x: a.x + (b.x - a.x) * local, y: a.y + (b.y - a.y) * local }
 }
 
+// 共用回放时钟。抵达时开始停留，离站时清除。
+const phases = computed(() => {
+  const t = elapsed.value
+  return new Map(routes.value.map((r) => {
+    const ev = r.timeline.find((e) => e.t0 <= t && t < e.t1)
+    const dwell = ev?.kind === 'dwell' ? {
+      pct: 100 * (t - ev.t0) / (ev.t1 - ev.t0),
+      remaining: Math.ceil(ev.t1 - t)
+    } : null
+    return [r.code, { ev, dwell }]
+  }))
+})
+
 const frames = computed(() =>
   routes.value.map((r) => {
-    if (!r.legs.length) {
-      const p = r.startCode ? px(r.startCode) : { x: 0, y: 0 }
-      return { code: r.code, seq: r.seq, color: r.color, x: p.x, y: p.y }
-    }
-    const t = Math.min(elapsed.value, r.totalS)
-    const p = positionAt(r, t)
-    return { code: r.code, seq: r.seq, color: r.color, x: p.x, y: p.y }
+    const p = positionAt(r, Math.min(elapsed.value, r.totalS))
+    return { code: r.code, seq: r.seq, color: r.color, ...p, dwell: phases.value.get(r.code).dwell }
   })
 )
+
+// 车辆经过工位时让出标签位置，避免车号与站点编号叠在一起。
+const stations = computed(() => nodes.value
+  .filter((n) => n.node_type === 'dock' || n.node_type === 'charger')
+  .map((n) => {
+    const { x, y } = px(n.code)
+    return { code: n.code, x, y: y + 26 }
+  }))
+const stationLabels = computed(() => stations.value.filter((n) =>
+  !frames.value.some((f) => Math.abs(f.x - n.x) < 51 && Math.abs(f.y - n.y) < 38)
+))
 
 /** 已走过的轨迹段（按已走里程裁掉未走部分） */
 const trailLegs = computed(() => {
@@ -497,6 +579,7 @@ const trailLegs = computed(() => {
   routes.value.forEach((r) => {
     if (!r.legs.length) return
     let rest = travelledMm(r, elapsed.value)
+    const { ev } = phases.value.get(r.code)
     for (const leg of r.legs) {
       if (rest <= 0) break
       const used = Math.min(rest, leg.mm)
@@ -517,7 +600,10 @@ const trailLegs = computed(() => {
         pts.push(`${a.x + (b.x - a.x) * local},${a.y + (b.y - a.y) * local}`)
       }
       if (pts.length >= 2) {
-        out.push({ points: pts.join(' '), type: leg.type, color: r.color })
+        // 只有正在载货行驶的路段叠加顺向流线。
+        const flowOffset = ev?.kind === 'move' && ev.leg === leg && leg.type === 'loaded'
+          ? -((elapsed.value - ev.t0) * 8 % 28) : null
+        out.push({ points: pts.join(' '), type: leg.type, color: r.color, flowOffset })
       }
       rest -= leg.mm
     }
@@ -555,37 +641,39 @@ const progressPct = computed({
   set: () => {}
 })
 
-function onScrub(v) {
+function pauseAnim() {
   playing.value = false
+  if (rafId !== null) cancelAnimationFrame(rafId)
+  rafId = null
+  lastTs = null
+}
+
+function onScrub(v) {
+  pauseAnim()
   elapsed.value = (v / 100) * maxSeconds.value
 }
 
 function togglePlay() {
+  if (playing.value) return pauseAnim()
   if (elapsed.value >= maxSeconds.value) elapsed.value = 0
-  playing.value = !playing.value
-  if (playing.value) {
-    lastTs = 0
-    rafId = requestAnimationFrame(tick)
-  }
+  playing.value = true
+  rafId = requestAnimationFrame(tick)
 }
 
 function tick(ts) {
+  rafId = null
   if (!playing.value) return
-  if (!lastTs) lastTs = ts
+  if (lastTs === null) lastTs = ts
   const dt = (ts - lastTs) / 1000
   lastTs = ts
   elapsed.value = Math.min(elapsed.value + dt * rate.value, maxSeconds.value)
-  if (elapsed.value >= maxSeconds.value) {
-    playing.value = false
-    return
-  }
+  if (elapsed.value >= maxSeconds.value) return pauseAnim()
   rafId = requestAnimationFrame(tick)
 }
 
 function resetAnim() {
-  playing.value = false
+  pauseAnim()
   elapsed.value = 0
-  cancelAnimationFrame(rafId)
 }
 
 // ---------------- 表格 ----------------
@@ -603,6 +691,7 @@ const rows = computed(() =>
       : (r.status_label || r.status),
     statusType: r.tasks[0]?.status === 'assigned' ? 'primary' : statusTypeOf(r.status),
     battery: r.battery.toFixed(0),
+    dwell: phases.value.get(r.code).dwell,
     node: r.node,
     tasks: r.tasks,
     pct: r.totalS > 0 ? Math.min(100, (elapsed.value / r.totalS) * 100) : 0
@@ -668,10 +757,7 @@ async function load() {
 
 onMounted(load)
 
-onBeforeUnmount(() => {
-  playing.value = false
-  cancelAnimationFrame(rafId)
-})
+onBeforeUnmount(pauseAnim)
 </script>
 
 <style scoped>
@@ -703,7 +789,19 @@ onBeforeUnmount(() => {
   background: #f0f8f9; border: 1px solid #d8ecee;
   border-radius: 6px; padding: 7px 12px; margin-bottom: 10px;
 }
-.dot-mark { width: 7px; height: 7px; border-radius: 50%; background: #0f9da8; flex: 0 0 auto; }
+.dot-mark { position: relative; width: 7px; height: 7px; border-radius: 50%; background: #0f9da8; flex: none; }
+.am-flow { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion='reduced']) .am-flow { display: inline; }
+  html:not([data-motion='reduced']) .am-hint.is-playing .dot-mark::after {
+    content: ''; position: absolute; inset: -1px; border-radius: 50%;
+    border: 1px solid #0f9da8; animation: am-pulse 2.2s ease-out infinite;
+  }
+}
+@keyframes am-pulse {
+  0% { transform: scale(1); opacity: 0.65; }
+  75%, 100% { transform: scale(2.1); opacity: 0; }
+}
 
 .am-canvas {
   position: relative; border: 1px solid #eef1f5; border-radius: 10px;
@@ -711,7 +809,8 @@ onBeforeUnmount(() => {
 }
 .am-svg { width: 100%; height: 520px; display: block; }
 .am-agv-id { font-size: 10px; font-weight: 700; }
-.am-agv-label { font-size: 11px; font-weight: 700; }
+.am-agv-label { font-size: 11px; font-weight: 700; paint-order: stroke; stroke: white; stroke-width: 3px; }
+.am-countdown { font-variant-numeric: tabular-nums; }
 
 .am-legend {
   display: flex; gap: 18px; flex-wrap: wrap;
@@ -743,4 +842,129 @@ onBeforeUnmount(() => {
 
 .am-foot { padding-top: 12px; font-size: 12px; color: #6b7280; line-height: 1.75; }
 .am-note { margin-top: 6px; color: #8a97a6; }
+
+/* 地图局部主题。轨迹、车身、表格共用同一套车辆色，切换主题不重置回放。 */
+.am-forge, .am-legend .am-forge { display: none; }
+html[data-theme="forge"] .am-page {
+  --am-surface: #10171a;
+  --am-ink: #eee7d5;
+  --am-muted: #9cafae;
+  --am-rim: #415053;
+  --am-brass: #efb761;
+  --am-jade: #52c9b0;
+  --am-vehicle-1: var(--am-brass);
+  --am-vehicle-2: var(--am-jade);
+  --am-vehicle-3: #96bfff;
+  --am-vehicle-4: #ff8069;
+  --am-vehicle-5: #d4a7fa;
+  --am-vehicle-6: #c8d888;
+  --am-road: #748582;
+  --am-empty: #c0cbc8;
+  --am-flow: #10171a;
+  --am-pick: #ff916d;
+  --am-drop: #93c9ff;
+  color: var(--am-ink);
+}
+html[data-theme="forge"] .am-classic { display: none; }
+html[data-theme="forge"] .am-forge { display: inline; }
+html[data-theme="forge"] .am-head { flex-wrap: wrap; border-color: var(--am-rim); }
+html[data-theme="forge"] .am-title { color: var(--am-ink); letter-spacing: .03em; }
+html[data-theme="forge"] .am-title::before {
+  content: ''; display: inline-block; width: 21px; height: 14px; margin-right: 9px;
+  background: repeating-linear-gradient(115deg, var(--am-brass) 0 4px, transparent 4px 7px);
+}
+html[data-theme="forge"] .am-page :is(.am-sub, .am-label, .am-kpi, .am-foot, .am-note, .am-row em, .am-idle) {
+  color: var(--am-muted);
+}
+html[data-theme="forge"] .am-kpi {
+  border: 1px solid var(--am-rim); border-radius: 4px;
+  background: var(--am-surface); box-shadow: inset 0 2px 4px #0006; gap: 0;
+}
+html[data-theme="forge"] .am-kpi .hi { padding: 7px 12px; white-space: nowrap; }
+html[data-theme="forge"] .am-kpi .hi + .hi { border-left: 1px solid var(--am-rim); }
+html[data-theme="forge"] .am-kpi b {
+  margin-left: 4px; font-family: Consolas, monospace; color: var(--am-brass); font-size: 16px;
+}
+html[data-theme="forge"] .am-slider { flex: 1 1 135px; max-width: 330px; }
+html[data-theme="forge"] .am-clock {
+  padding: 6px 9px; min-width: 96px; text-align: center; font-variant-numeric: tabular-nums;
+  color: var(--am-jade); background: var(--am-surface);
+  border: 1px solid var(--am-rim); border-radius: 3px; box-shadow: inset 0 2px 4px #0006;
+}
+html[data-theme="forge"] .am-hint {
+  color: #bcdad2; background: #152525; border-color: #35504e; border-radius: 3px;
+}
+html[data-theme="forge"] .dot-mark { background: var(--am-jade); }
+html[data-theme="forge"] .am-canvas {
+  border: 1px solid #556265; border-radius: 5px; padding: 0;
+  background-color: var(--am-surface);
+  background-image: linear-gradient(#638b8616 1px, transparent 1px),
+    linear-gradient(90deg, #638b8616 1px, transparent 1px),
+    radial-gradient(ellipse at center, #1b3133aa, transparent 82%);
+  background-size: 24px 24px, 24px 24px, 100% 100%;
+  box-shadow: inset 0 0 0 4px #202c2f, inset 0 0 0 5px #384448, inset 0 5px 28px #0009;
+}
+html[data-theme="forge"] .am-svg { height: clamp(365px, 48vh, 570px); }
+.am-readout, .am-compass {
+  position: absolute; pointer-events: none; color: var(--am-muted); font: bold 12px Consolas, monospace;
+}
+.am-readout { top: 17px; left: 20px; }
+.am-readout b { font-weight: 500; color: var(--am-jade); margin-right: 10px; }
+.am-readout::before {
+  content: ''; display: inline-block; width: 6px; height: 6px; vertical-align: 1px; margin-right: 7px;
+  border: 1px solid var(--am-jade); transform: rotate(45deg);
+}
+.am-compass { width: 40px; top: 16px; right: 17px; }
+.am-scale, .am-node-code { font: 11px Consolas, monospace; color: var(--am-muted); pointer-events: none; }
+.am-node-code { fill: #b2c2bf; stroke: #10171a; stroke-width: 4px; paint-order: stroke; }
+html[data-theme="forge"] .am-agv-id { fill: #10171a; font: bold 11px Consolas, monospace; }
+html[data-theme="forge"] .am-agv-label {
+  font-size: 12px; font-family: Consolas, monospace; stroke: #10171a; stroke-width: 4px;
+}
+html[data-theme="forge"] .am-legend {
+  color: #c3cfcb; padding: 10px 14px; border-top: 1px solid var(--am-rim);
+  border-radius: 0 0 4px 4px; background: #182327; gap: 9px 22px;
+}
+html[data-theme="forge"] .am-legend span.am-forge { display: inline-flex; }
+html[data-theme="forge"] .am-legend::before,
+html[data-theme="forge"] .am-legend::after {
+  content: ''; width: 8px; height: 8px; align-self: center;
+  background: linear-gradient(135deg, #727e7e 43%, #162025 44% 58%, #626e6c 59%);
+  border: 1px solid #0a1012; border-radius: 50%; box-shadow: 0 1px 0 #ffffff24;
+}
+html[data-theme="forge"] .am-legend::after { margin-left: auto; }
+html[data-theme="forge"] .dot.dock {
+  background: var(--am-brass); border-radius: 0;
+  clip-path: polygon(25% 0,75% 0,100% 25%,100% 75%,75% 100%,25% 100%,0 75%,0 25%);
+}
+html[data-theme="forge"] .dot.charger {
+  background: var(--am-jade); clip-path: polygon(70% 0,0 56%,43% 56%,30% 100%,100% 42%,58% 42%);
+  border-radius: 0; height: 14px;
+}
+.dot.pickup { border: 2px solid var(--am-pick); }
+.dot.dropoff { border: 2px solid var(--am-drop); }
+html[data-theme="forge"] .am-legend :is(.line-solid, .line-dash) { border-color: var(--am-road); }
+html[data-theme="forge"] .line-empty { border-color: var(--am-empty); }
+html[data-theme="forge"] .line-loaded { border-color: var(--am-brass); }
+html[data-theme="forge"] .am-table { border-color: var(--am-rim); border-radius: 4px; overflow-x: auto; }
+html[data-theme="forge"] .am-table :is(.am-table-head, .am-row) {
+  grid-template-columns: 105px 95px 84px minmax(122px, 1fr) 150px;
+  min-width: 616px; font-variant-numeric: tabular-nums;
+}
+html[data-theme="forge"] .am-table-head { background: #243337; color: #b8c7c3; }
+html[data-theme="forge"] .am-row { border-color: #344347; color: var(--am-ink); }
+html[data-theme="forge"] .am-chip { color: #d7e0da; white-space: nowrap; }
+html[data-theme="forge"] .am-bar {
+  background: var(--am-surface); border-radius: 1px; height: 9px;
+  mask-image: repeating-linear-gradient(90deg, black 0 7px, transparent 7px 9px);
+}
+html[data-theme="forge"] .am-battery {
+  display: inline-block; width: 22px; height: 11px; position: relative; margin-right: 7px;
+  border: 1px solid currentColor; border-radius: 2px; padding: 1px; color: var(--am-jade);
+}
+.am-battery i { display: block; height: 100%; background: currentColor; }
+.am-battery::after {
+  content: ''; position: absolute; right: -3px; top: 2px; width: 2px; height: 5px; background: currentColor;
+}
+html[data-theme="forge"] .am-battery.low { color: #ff8069; }
 </style>

@@ -1,9 +1,32 @@
 <template>
-  <div class="sw-page">
+  <div class="sw-page workshop">
+    <section v-if="forgeTheme" class="console-panel">
+      <WorkshopGauge :count="actionableCount" :total="todoCards.length" />
+      <div class="console-copy">
+        <div class="engraving">SMARTWORKS <i></i> CONTROL ROOM</div>
+        <h1>车间总控台</h1>
+        <div class="console-status">
+          <span class="signal" :class="{ synced: updated && !stale }"></span>
+          {{ stale ? '刷新失败' : updated ? '更新于 ' + updated : '正在读取数据' }}
+          <span v-if="todoCards.length">{{ todoCards.length }} 类事项中有 {{ actionableCount }} 类待处理</span>
+        </div>
+      </div>
+      <div class="console-links">
+        <router-link v-if="canSee('/equipment/oee')" to="/equipment/oee">
+          <el-icon><Odometer /></el-icon> OEE 分析 <span>→</span>
+        </router-link>
+        <router-link v-if="canSee('/logistics/agv-map')" to="/logistics/agv-map">
+          <el-icon><Van /></el-icon> AGV 地图 <span>→</span>
+        </router-link>
+      </div>
+    </section>
     <!-- 顶部：关键数字（全部来自一个聚合接口） -->
     <div class="kpi-row">
-      <div v-for="k in kpis" :key="k.label" class="kpi">
-        <div class="kpi-num" :style="{ color: k.color }">{{ k.value }}</div>
+      <div v-for="(k, i) in kpis" :key="k.label" class="kpi" :style="{ '--order': i }">
+        <div class="kpi-num" :style="{ color: forgeTheme ? undefined : k.color }">
+          <el-icon v-if="forgeTheme"><component :is="kpiIcons[i]" /></el-icon>
+          <MotionValue :value="k.value" />
+        </div>
         <div class="kpi-label">{{ k.label }}</div>
         <div class="kpi-sub">{{ k.sub }}</div>
       </div>
@@ -13,7 +36,7 @@
       <!-- 左：车间路网体检 -->
       <div class="sw-card">
         <div class="card-title">
-          <span>车间路网</span>
+          <span><el-icon v-if="forgeTheme"><Connection /></el-icon> 车间路网</span>
           <el-button link type="primary" @click="$router.push('/logistics/path')">
             打开路径规划 →
           </el-button>
@@ -53,8 +76,8 @@
       <!-- 右：七项课程任务 -->
       <div class="sw-card">
         <div class="card-title">
-          <span>七项课程任务</span>
-          <span class="dim small">已完成 {{ taskDone }} / {{ taskTotal }}</span>
+          <span><el-icon v-if="forgeTheme"><List /></el-icon> 七项课程任务</span>
+          <span class="dim small" title="人工维护的课程清单，提交代码不会自动更新此处">人工登记完成 {{ taskDone }} / {{ taskTotal }}</span>
         </div>
         <div class="tasks">
           <div v-for="t in tasks" :key="t.no" class="task">
@@ -62,7 +85,7 @@
             <span class="tname">{{ t.name }}</span>
             <span class="towner">{{ t.owner }}</span>
             <el-tag :type="t.status === 'done' ? 'success' : 'info'" size="small" effect="light">
-              {{ t.status === 'done' ? '已完成' : '未开始' }}
+              {{ t.status === 'done' ? '已登记完成' : '待确认' }}
             </el-tag>
           </div>
         </div>
@@ -72,7 +95,7 @@
     <!-- 按角色的待办卡片：不同岗位登录看到的是自己该处理的事 -->
     <div class="sw-card" v-if="todoCards.length">
       <div class="card-title">
-        <span>我的待办</span>
+        <span><el-icon v-if="forgeTheme"><Tickets /></el-icon> 我的待办</span>
         <span class="dim small">
           角色 {{ roleCodes.join(' / ') || '—' }} ｜
           共 {{ todoCards.length }} 项，{{ actionableCount }} 项待处理
@@ -84,19 +107,21 @@
           :key="c.key"
           class="todo-card"
           :class="'lv-' + c.level"
+          role="link"
+          tabindex="0"
+          @keydown.enter="go(c.path)"
           @click="go(c.path)"
         >
           <div class="todo-label">{{ c.label }}</div>
-          <div class="todo-count">{{ c.count }}</div>
+          <div class="todo-count"><MotionValue :value="c.count" /></div>
           <div class="todo-foot">
             <span class="todo-level">{{ levelText(c.level) }}</span>
-            <span class="todo-go">去处理 →</span>
+            <span class="todo-go">{{ needsAction(c) ? '去处理' : '查看详情' }} <span aria-hidden="true">→</span></span>
           </div>
         </div>
       </div>
       <div class="dim small todo-hint">
-        每张卡的数字都是实时 count；截止提醒靠角色算，不是写死的。
-        点卡片直接跳到对应页面。
+        待处理项只统计数量大于零的警告和紧急卡片。<span v-if="forgeTheme">仪表显示它们占本页全部卡片的比例。</span>数据每 30 秒刷新一次。
       </div>
     </div>
 
@@ -141,11 +166,21 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import MotionValue from '@/components/MotionValue.vue'
+import WorkshopGauge from '@/components/WorkshopGauge.vue'
+import { forgeTheme } from '@/composables/useMotion'
+import { useUserStore } from '@/store/user'
 import request from '@/utils/request'
 import { usePolling } from '@/composables/usePolling'
 import { demoError, demoPaginated, demoSuccess } from '@/api/core'
 
 const router = useRouter()
+const userStore = useUserStore()
+const canSee = path => userStore.menus.some(menu =>
+  menu.path === path || menu.children?.some(child => child.path === path))
+const updated = ref('')
+const stale = ref(false)
+const kpiIcons = ['Box', 'OfficeBuilding', 'SetUp', 'Operation', 'User', 'Share', 'Goods']
 const network = ref(null)
 const tasks = ref([])
 const taskDone = ref(0)
@@ -155,9 +190,8 @@ const lastResult = ref('')
 const todoCards = ref([])
 const roleCodes = ref([])
 
-const actionableCount = computed(
-  () => todoCards.value.filter((c) => Number(c.count) > 0).length
-)
+const needsAction = c => ['warning', 'danger'].includes(c.level) && Number(c.count) > 0
+const actionableCount = computed(() => todoCards.value.filter(needsAction).length)
 
 function levelText(level) {
   if (level === 'danger') return '需立即处理'
@@ -176,7 +210,7 @@ const kpis = ref([
   { label: '设备能力', value: '—', sub: '设备 × 工序', color: '#0F9DA8' },
   { label: '员工技能', value: '—', sub: '人 × 工序', color: '#E17B2A' },
   { label: '路网节点', value: '—', sub: '车间点位', color: '#E17B2A' },
-  { label: '数据表', value: '46', sub: '已建并迁移', color: '#27AE60' }
+  { label: '物料', value: '—', sub: '在用物料种类', color: '#27AE60' }
 ])
 
 async function load() {
@@ -192,6 +226,7 @@ async function load() {
     put(3, kpi.capabilities)
     put(4, kpi.skills)
     put(5, kpi.road_nodes)
+    put(6, kpi.materials)
 
     network.value = (data && data.network) || null
     tasks.value = (data && data.tasks) || []
@@ -202,7 +237,10 @@ async function load() {
     const todo = (data && data.todo) || {}
     todoCards.value = todo.cards || []
     roleCodes.value = todo.role_codes || []
+    updated.value = new Date().toLocaleTimeString('zh-CN', { hour12: false })
+    stale.value = false
   } catch (e) {
+    stale.value = true
     console.error('[Dashboard] 加载聚合数据失败', e)
   }
 }
@@ -238,7 +276,7 @@ async function onDemoError() {
 }
 
 // 工作台每 30 秒自动刷新：看板挂在墙上时不用人手动点
-const { lastAt: pollAt, enabled: pollEnabled } = usePolling(load, 30000)
+usePolling(load, 30000)
 
 onMounted(load)
 </script>
@@ -389,11 +427,9 @@ onMounted(load)
   padding: 12px 14px;
   background: #fcfdfe;
   cursor: pointer;
-  transition: box-shadow 0.15s, transform 0.15s;
 }
-.todo-card:hover {
+.todo-card:is(:hover,:focus-visible) {
   box-shadow: 0 4px 14px rgba(22, 46, 88, 0.1);
-  transform: translateY(-2px);
 }
 .todo-card.lv-danger {
   border-left-color: #b02a1e;
@@ -435,6 +471,132 @@ onMounted(load)
 .todo-hint {
   margin-top: 10px;
 }
+.console-panel {
+  display: flex;
+  position: relative;
+  align-items: center;
+  gap: clamp(20px, 4vw, 74px);
+  padding: 20px 32px;
+  height: 160px;
+  overflow: hidden;
+  border: 1px solid #896c44;
+  border-radius: 6px;
+  margin-bottom: 14px;
+  background:
+    var(--screw) 9px 9px / 9px 9px no-repeat,
+    var(--screw) 9px calc(100% - 9px) / 9px 9px no-repeat,
+    linear-gradient(105deg, #243336, #141e21 60%, #30291d),
+    #142024;
+  box-shadow: inset 0 0 0 3px #11191b, inset 0 0 0 4px #8f764752, 0 4px 12px #0004;
+}
+.console-copy, .console-links { position: relative; }
+.engraving {
+  font: 600 11px Consolas, monospace;
+  letter-spacing: 2px;
+  color: #e6b97a;
+}
+.engraving i { display: inline-block; width: 25px; height: 1px; background: #b08a56; vertical-align: middle; }
+h1 { margin: 8px 0 10px; font-size: 32px; letter-spacing: 3px; color: #f9e9c9; }
+.console-status { display: flex; align-items: center; font-size: 12px; color: #c0cdc7; }
+.console-status span + span { border-left: 1px solid #586567; margin-left: 14px; padding-left: 14px; }
+.signal {
+  display: inline-block;
+  margin-right: 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--brass);
+}
+.signal.synced { background: var(--mint); box-shadow: 0 0 9px #52c9b088; }
+.console-links { display: grid; gap: 10px; }
+.console-links a {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #f8c882;
+  padding: 9px 14px;
+  border-radius: 4px;
+  border: 1px solid #866740;
+  background: linear-gradient(#393b32,#272b25);
+  text-decoration: none;
+  box-shadow: inset 0 1px #fff1, 0 2px 0 #0b1112;
+}
+.console-links a:hover { border-color: var(--brass); color: #ffdcac; }
+.console-links .el-icon { font-size: 17px; }
+.console-links a span { margin-left: auto; }
+html.dark .kpi {
+  border: 1px solid var(--edge);
+  background: linear-gradient(155deg, #253336, #192528);
+  position: relative;
+  border-radius: 5px;
+  box-shadow: inset 0 1px #ffffff10, 0 3px 4px #0003;
+}
+html.dark .kpi::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 25%;
+  width: 50%;
+  height: 4px;
+  background: repeating-linear-gradient(90deg, #72817d 0 1px, transparent 1px 6px);
+}
+html.dark .kpi-num {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  font: 700 28px/1.2 Consolas, monospace;
+  color: var(--brass);
+}
+html.dark .kpi:nth-child(n+3):nth-child(-n+4) .kpi-num { color: var(--mint); }
+html.dark .kpi-num .el-icon { font-size: 20px; opacity: .87; }
+html.dark .card-title { color: #f5d5a6; border-color: var(--edge); }
+html.dark .card-title .el-icon { vertical-align: -3px; margin-right: 6px; color: var(--brass); font-size: 17px; }
+html.dark .workshop :is(.kpi-label,.tname,.hv,.me-name,.todo-label) { color: var(--paper); }
+html.dark .workshop :is(.kpi-sub,.dim,.hk,.towner,.me-row,.me-hint,.todo-foot) { color: var(--subtle); }
+html.dark .workshop :is(.kpi-sub,.small,.todo-foot) { font-size: 12px; }
+html.dark .workshop :is(.task,.hrow) { border-color: #36464a; }
+html.dark .health .hrow { padding: 15px 0; }
+html.dark .tasks .el-tag { min-width: 72px; }
+html.dark .tno { font-family: Consolas, monospace; color: #c6a36b; }
+html.dark .workshop :is(.todo-go,.me-item b) { color: var(--mint); }
+html.dark .todo-card {
+  --accent: var(--mint);
+  background: linear-gradient(115deg, color-mix(in srgb, var(--accent) 7%, #132023), #142024);
+  border-color: #415053;
+  border-left-color: var(--accent);
+  border-radius: 4px;
+}
+html.dark .todo-card.lv-warning { --accent: #f7b560; }
+html.dark .todo-card.lv-danger { --accent: #ff8069; }
+html.dark .todo-card .todo-count { color: var(--accent); font-family: Consolas, monospace; }
+html.dark .todo-card:is(:hover,:focus-visible) { border-color: var(--accent); box-shadow: 0 4px 14px #0005; }
+.me-card { margin-top: 14px; }
+.todo-go span { display: inline-block; }
+@media (prefers-reduced-motion: no-preference) {
+  html[data-motion="full"] .workshop :is(.todo-go span, .console-links span, .todo-card) {
+    transition: transform .18s, border-color .2s, box-shadow .2s;
+  }
+  html[data-motion="full"] .todo-card:is(:hover,:focus-visible) { transform: translateY(-3px); }
+  html[data-motion="full"] :is(.todo-card:is(:hover,:focus-visible) .todo-go, .console-links a:hover) span {
+    transform: translateX(4px);
+  }
+}
+@media (max-width: 1260px) {
+  .console-panel { height: 145px; gap: 22px; }
+  .workshop-gauge { right: -72px; }
+}
+@media (max-width: 1100px) {
+  .workshop-gauge { display: none; }
+  .console-panel { justify-content: space-between; }
+}
+@media (max-width: 790px) {
+  .console-panel { height: auto; align-items: flex-start; flex-direction: column; }
+  .console-links { display: flex; flex-wrap: wrap; }
+  .console-status { flex-wrap: wrap; }
+}
 @media (max-width: 1200px) {
   .kpi-row {
     grid-template-columns: repeat(4, 1fr);
@@ -442,5 +604,8 @@ onMounted(load)
   .grid2 {
     grid-template-columns: 1fr;
   }
+}
+@media (max-width: 750px) {
+  .kpi-row { grid-template-columns: repeat(2, 1fr); }
 }
 </style>

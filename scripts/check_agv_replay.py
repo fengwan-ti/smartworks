@@ -111,12 +111,56 @@ async function check() {
       assert.deepEqual(map.positionAt(r, start), map.px(e.node))
       assert.deepEqual(map.positionAt(r, end), map.px(e.node))
       assert.equal(map.travelledMm(r, start), map.travelledMm(r, end))
+      map.elapsed.value = start
+      const frame = () => map.frames.value.find(f => f.code === r.code)
+      const row = () => map.rows.value.find(item => item.code === r.code)
+      assert.equal(row().dwell.remaining, 120)
+      assert.ok(!map.trailLegs.value.some(leg => leg.color === r.color && leg.flowOffset != null))
+      map.elapsed.value = (e.t0 + e.t1) / 2
+      assert.ok(Math.abs(frame().dwell.pct - 50) < 1e-6)
+      map.elapsed.value = end
+      assert.equal(row().dwell.remaining, 1)
+      map.elapsed.value = e.t1
+      assert.equal(frame().dwell, null)
       stops++
     }
     console.log(r.code, seq.join(' -> '), r.totalMm + ' mm', r.dwellS + ' s dwell', r.totalS.toFixed(1) + ' s')
   }
   assert.equal(stops, 9)
   console.log('PASS plan =', expected, 's, replay =', actual, 's, stationary intervals =', stops)
+
+  // 手动驱动帧队列，快速暂停再继续时仍然只允许一个回调。
+  const queue = new Map()
+  let nextId = 0
+  global.requestAnimationFrame = cb => { queue.set(++nextId, cb); return nextId }
+  global.cancelAnimationFrame = id => queue.delete(id)
+  const advance = ts => {
+    assert.equal(queue.size, 1)
+    const [[id, cb]] = queue
+    queue.delete(id)
+    cb(ts)
+  }
+  map.resetAnim()
+  map.togglePlay()
+  map.togglePlay()
+  map.togglePlay()
+  advance(0)
+  advance(500)
+  assert.equal(map.elapsed.value, 1)
+  const leg = map.activeRoutes.value[0].timeline.find(e => e.kind === 'move' && e.leg.type === 'loaded')
+  map.onScrub((leg.t0 + 1) * 100 / actual)
+  assert.equal(queue.size, 0)
+  assert.ok(map.trailLegs.value.some(l => l.type === 'loaded' && l.flowOffset < 0))
+  map.togglePlay()
+  advance(1000)
+  advance(1000000)
+  assert.equal(queue.size, 0)
+  assert.equal(map.playing.value, false)
+  assert.ok(map.frames.value.every(f => !f.dwell))
+  assert.ok(map.trailLegs.value.every(l => l.flowOffset == null))
+  map.resetAnim()
+  assert.equal(map.trailLegs.value.length, 0)
+  console.log('PASS dwell countdown + ring, loaded flow, pause/resume, seek, end and reset')
 
   // 手动派发、同优先级、无计划时间、在执行任务和跨接口重复记录。
   const t = { ...data.tasks[0], plan_start: null, priority: 3 }

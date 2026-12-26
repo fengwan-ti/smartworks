@@ -1,13 +1,22 @@
 <template>
   <el-container class="layout">
     <el-aside width="210px" class="layout-aside">
-      <div class="layout-logo">SmartWorks</div>
+      <router-link class="layout-logo" to="/dashboard">
+        <svg v-if="forgeTheme" width="34" height="34" viewBox="-20 -20 40 40" aria-hidden="true">
+          <g fill="currentColor">
+            <path v-for="i in 12" :key="i" :transform="'rotate('+ i * 30 +')'" d="M-3-13 -2-19 2-19 3-13Z"/>
+            <circle r="14" fill="none" stroke="currentColor" stroke-width="4"/>
+            <path fill-rule="evenodd" d="M0-10 9-5V5L0 10 -9 5V-5Z M0-5 4-2V2L0 5 -4 2V-2Z"/>
+          </g>
+        </svg>
+        SmartWorks
+      </router-link>
       <el-menu
         :default-active="route.path"
         router
-        background-color="#1f3864"
-        text-color="#c9d3e6"
-        active-text-color="#ffffff"
+        :background-color="forgeTheme ? '#152024' : '#1f3864'"
+        :text-color="forgeTheme ? '#c3ccc7' : '#c9d3e6'"
+        :active-text-color="forgeTheme ? '#ffcf83' : '#ffffff'"
       >
         <template v-for="item in menus" :key="item.code">
           <el-sub-menu v-if="item.children && item.children.length" :index="item.code">
@@ -34,6 +43,17 @@
     <el-container>
       <el-header class="layout-header">
         <span class="layout-title">{{ route.meta.title || '' }}</span>
+        <div class="layout-tools">
+          <label class="motion-pref" :title="systemReduced ? '已跟随系统减弱动态效果' : '控制装饰动效，保留手动回放'">
+            <span>{{ systemReduced ? '系统减动' : '界面动效' }}</span>
+            <el-switch size="small" :model-value="!reducedMotion" :disabled="systemReduced"
+              aria-label="界面动效" @change="setMotion" />
+          </label>
+          <button type="button" class="theme-toggle" @click="toggleTheme">
+            <el-icon><Sunny v-if="forgeTheme" /><Setting v-else /></el-icon>
+            {{ forgeTheme ? '经典浅色' : '机械朋克' }}
+          </button>
+        </div>
         <el-dropdown @command="onCommand">
           <span class="layout-user">
             <AvatarView
@@ -68,6 +88,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/store/user'
 import AvatarView from '@/components/AvatarView.vue'
+import { forgeTheme, reducedMotion, setMotion, systemReduced, toggleTheme } from '@/composables/useMotion'
 
 const route = useRoute()
 const router = useRouter()
@@ -107,6 +128,8 @@ async function onCommand(command) {
   overflow-y: auto;
 }
 .layout-logo {
+  text-decoration: none;
+  gap: 10px;
   height: 56px;
   color: #fff;
   font-size: 17px;
@@ -128,6 +151,33 @@ async function onCommand(command) {
   font-size: 15px;
   font-weight: 600;
   color: var(--sw-primary);
+}
+.layout-tools, .motion-pref, .theme-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.layout-tools {
+  margin-left: auto;
+  margin-right: 20px;
+  gap: 18px;
+  color: #52667c;
+}
+.theme-toggle {
+  background: transparent;
+  color: inherit;
+  border: 1px solid #ccd4dd;
+  border-radius: 4px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.theme-toggle:hover { color: #197c88; }
+@media (max-width: 760px) {
+  .motion-pref span { display: none; }
+  .layout-tools { gap: 6px; margin-right: 8px; }
+  .layout-header { padding-inline: 7px; }
 }
 .layout-avatar {
   margin-right: 6px;
