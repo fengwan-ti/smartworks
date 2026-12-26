@@ -5,12 +5,11 @@
         :fields="searchFields"
         :loading="loading"
         @search="onSearch"
-        @reset="onReset"
       >
         <el-button type="primary" @click="openCreate">新增工位</el-button>
       </SearchForm>
 
-      <BaseTable :columns="columns" :rows="rows" :total="total" @change="onPageChange">
+      <BaseTable :columns="columns" :rows="rows" :total="total" :page="page" :page-size="pageSize" @change="onPageChange">
         <template #agv_load_point="{ row }">
           <el-tag v-if="row.agv_load_point" size="small" type="warning" effect="plain">
             {{ row.agv_load_point }}
@@ -27,15 +26,6 @@
           <el-button link type="danger" @click="onDelete(row)">删除</el-button>
         </template>
       </BaseTable>
-
-      <el-alert
-        class="sw-tip"
-        type="info"
-        :closable="false"
-        show-icon
-        title="装卸点决定 AGV 能去哪些工位"
-        description="工位上的「AGV 装卸点」必须填路网节点编号（如 N013）。排产派生搬运任务时，就是用这个编号把「工序」和「路网」连起来的；留空则该工位的搬运任务无法自动生成。"
-      />
     </div>
 
     <el-dialog v-model="dialogVisible" :title="form.id ? '编辑工位' : '新增工位'" width="520px">
@@ -52,7 +42,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="AGV 装卸点">
-          <el-input v-model="form.agv_load_point" placeholder="路网节点编号，如 N013" />
+          <el-input v-model="form.agv_load_point" placeholder="路网节点编号（如 N013）" />
         </el-form-item>
         <el-form-item label="是否启用">
           <el-switch v-model="form.is_active" />
@@ -151,11 +141,6 @@ function onSearch(values) {
   load()
 }
 
-function onReset() {
-  query.value = {}
-  page.value = 1
-  load()
-}
 
 function onPageChange({ page: p, pageSize: s }) {
   page.value = p
@@ -229,9 +214,6 @@ onMounted(async () => {
 
 <style scoped>
 .sw-muted {
-  color: #a0a4ab;
-}
-.sw-tip {
-  margin-top: 12px;
+  color: var(--el-text-color-secondary);
 }
 </style>

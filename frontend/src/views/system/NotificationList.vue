@@ -3,10 +3,9 @@
     <div class="sw-card">
       <div class="bar">
         <div class="left">
-          <span class="label">筛选</span>
-          <el-radio-group v-model="scope" size="default" @change="reload">
-            <el-radio-button label="unread">未读 <b v-if="unread">({{ unread }})</b></el-radio-button>
-            <el-radio-button label="all">全部</el-radio-button>
+          <el-radio-group v-model="scope" aria-label="通知状态" @change="onPage(1)">
+            <el-radio-button value="unread">未读 <b v-if="unread">({{ unread }})</b></el-radio-button>
+            <el-radio-button value="all">全部</el-radio-button>
           </el-radio-group>
         </div>
         <div class="right">
@@ -16,17 +15,9 @@
         </div>
       </div>
 
-      <el-alert
-        type="info"
-        :closable="false"
-        show-icon
-        class="tip"
-        title="通知用于派工、设备报警、待检提醒。每个人只看得到自己的通知（超管也一样），通知不是业务数据。"
-      />
+      <el-empty v-if="!loading && !rows.length" :description="scope === 'unread' ? '暂无未读通知' : '暂无通知'" />
 
-      <el-empty v-if="!loading && !rows.length" description="没有通知" />
-
-      <div v-else class="list">
+      <div v-else v-loading="loading" class="list">
         <div v-for="n in rows" :key="n.id" :class="['item', { unread: !n.is_read }]">
           <div class="dot"></div>
           <div class="body">
@@ -35,7 +26,7 @@
               <el-tag size="small" effect="plain" class="biz">{{ n.biz_type || '系统' }}</el-tag>
               <span class="time">{{ formatTime(n.created_at) }}</span>
             </div>
-            <div class="content">{{ n.content || '（无内容）' }}</div>
+            <div v-if="n.content" class="content">{{ n.content }}</div>
           </div>
           <div class="ops">
             <el-button v-if="!n.is_read" link type="primary" @click="onRead(n)">标记已读</el-button>
@@ -107,6 +98,7 @@ async function onRead(n) {
   try {
     await markRead(n.id)
     ElMessage.success('已标记已读')
+    if (scope.value === 'unread' && rows.value.length === 1 && page.value > 1) page.value--
     await reload()
   } catch (e) {
     console.error('[NotificationList] 标记失败', e)
@@ -116,6 +108,7 @@ async function onRead(n) {
 async function onReadAll() {
   try {
     const r = await markAllRead()
+    if (scope.value === 'unread') page.value = 1
     ElMessage.success(`已标记 ${(r && r.updated) || 0} 条为已读`)
     await reload()
   } catch (e) {
@@ -137,7 +130,7 @@ onMounted(reload)
   align-items: center;
   justify-content: space-between;
   padding-bottom: 12px;
-  border-bottom: 1px solid #eef1f5;
+  border-bottom: 1px solid var(--el-border-color-light);
   margin-bottom: 6px;
 }
 .bar .left {
@@ -145,33 +138,28 @@ onMounted(reload)
   align-items: center;
   gap: 12px;
 }
-.label {
-  font-size: 13px;
-  color: #6b7280;
-}
-.tip {
-  margin: 10px 0 14px;
-}
+.list { min-height: 100px; }
 .list .item {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 12px 6px;
-  border-bottom: 1px dashed #f0f3f7;
+  padding: 14px 12px;
+  border-bottom: 1px dashed var(--el-border-color-lighter);
 }
 .list .item.unread {
-  background: #fbfcfe;
+  background: var(--el-fill-color-light);
+  box-shadow: inset 3px 0 var(--el-color-warning);
 }
 .dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
   margin-top: 7px;
-  background: #d5dde6;
+  background: var(--el-border-color);
   flex: 0 0 auto;
 }
 .item.unread .dot {
-  background: #e17b2a;
+  background: var(--el-color-warning);
 }
 .body {
   flex: 1;
@@ -186,10 +174,10 @@ onMounted(reload)
 .title {
   font-size: 14px;
   font-weight: 600;
-  color: #162e58;
+  color: var(--sw-primary);
 }
 .item.unread .title {
-  color: #0f172a;
+  color: var(--el-text-color-primary);
 }
 .biz {
   font-size: 11px;
@@ -197,12 +185,12 @@ onMounted(reload)
 .time {
   margin-left: auto;
   font-size: 12px;
-  color: #9aa7b4;
+  color: var(--el-text-color-secondary);
 }
 .content {
   margin-top: 4px;
   font-size: 13px;
-  color: #6b7280;
+  color: var(--el-text-color-regular);
   line-height: 1.6;
 }
 .ops {
@@ -210,7 +198,7 @@ onMounted(reload)
 }
 .done {
   font-size: 12px;
-  color: #b6c0cc;
+  color: var(--el-text-color-secondary);
 }
 .pager {
   margin-top: 14px;

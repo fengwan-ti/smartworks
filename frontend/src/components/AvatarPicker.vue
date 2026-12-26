@@ -5,7 +5,7 @@
       <AvatarView :style-key="innerStyle" :config="innerConfig" :size="148" />
       <div class="preview-actions">
         <el-button size="small" @click="onRandom">
-          <el-icon><Refresh /></el-icon> 随机一个
+          <el-icon><Refresh /></el-icon> 随机
         </el-button>
         <el-button size="small" link type="primary" @click="onReset">重置</el-button>
       </div>
@@ -17,9 +17,6 @@
           :value="key"
         />
       </el-select>
-      <div class="preview-hint">
-        {{ dims.length }} 个可调维度，约 {{ comboText }} 种组合
-      </div>
     </div>
 
     <!-- 右：维度标签 + 当前维度的选项网格 -->
@@ -67,8 +64,7 @@
 
       <div class="options-foot">
         <span class="dim-hint">
-          当前「{{ currentDim ? currentDim.label : '' }}」共
-          {{ currentDim ? currentDim.values.length : 0 }} 个选项，点一下即时预览
+          {{ currentDim?.label }} · {{ currentDim?.values.length || 0 }} 项
         </span>
       </div>
     </div>
@@ -113,13 +109,6 @@ const dims = computed(() => dimensions(innerStyle.value))
 const currentDim = computed(
   () => dims.value.find((d) => d.key === activeDim.value) || dims.value[0]
 )
-
-const comboText = computed(() => {
-  const n = dims.value.reduce((s, d) => s * (d.type === 'color' ? d.values.length : d.values.length), 1)
-  if (n > 100000) return '十万以上'
-  if (n > 10000) return Math.round(n / 1000) + ' 千'
-  return String(n)
-})
 
 // 默认选中第一个维度（通常是发型）
 watch(dims, (list) => {
@@ -225,19 +214,19 @@ function onStyleChange() {
   padding: 3px 10px;
   border-radius: 12px;
   border: 1px solid var(--el-border-color-lighter, #dfe3e8);
-  color: #4a5a70;
+  color: var(--el-text-color-regular);
   cursor: pointer;
   user-select: none;
   background: var(--el-fill-color-blank, #fff);
 }
 .dim-tab:hover {
-  border-color: #0b7b84;
-  color: #0b7b84;
+  border-color: var(--mint, #0b7b84);
+  color: var(--mint, #0b7b84);
 }
 .dim-tab.active {
-  background: #0b7b84;
-  border-color: #0b7b84;
-  color: #fff;
+  background: var(--brass, #0b7b84);
+  border-color: var(--brass, #0b7b84);
+  color: var(--well, #fff);
 }
 .option-grid {
   display: grid;
@@ -271,7 +260,7 @@ function onStyleChange() {
 }
 .thumb.active {
   border-color: #0b7b84;
-  background: #eef8f8;
+  background: var(--el-color-success-light-9);
 }
 .swatch {
   width: 34px;

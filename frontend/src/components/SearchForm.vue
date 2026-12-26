@@ -8,7 +8,6 @@
         :placeholder="f.placeholder || '请输入'"
         :style="{ width: f.width || '170px' }"
         clearable
-        @keyup.enter="onSearch"
       />
 
       <!-- 下拉 -->
@@ -59,7 +58,7 @@
     </el-form-item>
 
     <el-form-item>
-      <el-button type="primary" :loading="loading" @click="onSearch">查询</el-button>
+      <el-button type="primary" native-type="submit" :loading="loading">查询</el-button>
       <el-button @click="onReset">重置</el-button>
       <slot />
     </el-form-item>
@@ -145,6 +144,27 @@ defineExpose({ values, buildParams })
 
 <style scoped>
 .search-form {
-  padding: 4px 0 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  margin-bottom: 14px;
+}
+.search-form :deep(.el-form-item) {
+  margin: 0;
+  max-width: 100%;
+}
+.search-form :deep(.el-form-item__content) {
+  row-gap: 6px;
+}
+.search-form :deep(.el-form-item__content > .el-button + .el-button) { margin-left: 8px; }
+@media (max-width: 640px) {
+  .search-form { gap: 8px; }
+  .search-form :deep(.el-form-item:not(:last-child)) { width: 100%; }
+  .search-form :deep(.el-form-item__label) { min-width: 75px; }
+  .search-form :deep(.el-form-item__content > :is(.el-input, .el-select, .el-range-editor)) {
+    flex: 1 1 auto;
+    max-width: 100%;
+  }
 }
 </style>

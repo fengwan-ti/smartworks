@@ -5,7 +5,7 @@
       <span class="m-user">{{ userStore.user?.username || '未登录' }}</span>
     </div>
 
-    <div class="m-card">
+    <div class="m-card sw-card">
       <div class="m-field">
         <label>工单ID</label>
         <el-input v-model="workOrderId" size="large" inputmode="numeric" placeholder="扫码或输入" />
@@ -29,7 +29,7 @@
         @click="onComplete">完工</el-button>
     </div>
 
-    <div v-if="started" class="m-card">
+    <div v-if="started" class="m-card sw-card">
       <div class="m-field">
         <label>合格数</label>
         <el-input-number v-model="goodQty" size="large" :min="0" :precision="0" style="width: 100%" />
@@ -43,7 +43,6 @@
       </el-button>
     </div>
 
-    <el-alert type="info" :closable="false" title="完工/报工时间自动取服务器时间，作为 B 换型 K2 的计时起点" />
   </div>
 </template>
 
@@ -94,7 +93,7 @@ async function onComplete() {
   acting.value = true
   try {
     await operationComplete(workOrderId.value, seq.value, {})
-    ElMessage.success('已完工，请填写数量并提交报工')
+    ElMessage.success('已完工')
   } finally {
     acting.value = false
   }
@@ -147,11 +146,7 @@ async function onReport() {
   font-size: 13px;
 }
 .m-card {
-  background: #fff;
-  border-radius: 12px;
-  padding: 16px;
   margin-bottom: 16px;
-  box-shadow: 0 1px 4px rgb(0 0 0 / 8%);
 }
 .m-field {
   margin-bottom: 14px;
@@ -178,9 +173,10 @@ async function onReport() {
 }
 .m-btn {
   flex: 1;
+  margin-left: 0;
   height: 56px;
   font-size: 17px;
-  border-radius: 10px;
+  border-radius: var(--sw-radius);
 }
 .m-btn.full {
   width: 100%;

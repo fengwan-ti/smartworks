@@ -5,7 +5,6 @@
         :fields="searchFields"
         :loading="loading"
         @search="onSearch"
-        @reset="onReset"
       >
         <el-button type="primary" @click="openCreate">新增产品</el-button>
       </SearchForm>
@@ -14,7 +13,7 @@
         :columns="columns"
         :rows="rows"
         :total="total"
-        @change="onPageChange"
+        :page="page" :page-size="pageSize" @change="onPageChange"
       >
         <template #status="{ row }">
           <el-tag :type="row.is_active ? 'success' : 'info'" size="small" effect="light">
@@ -159,11 +158,6 @@ function onSearch(params) {
   load()
 }
 
-function onReset() {
-  query.value = {}
-  page.value = 1
-  load()
-}
 
 function onPageChange({ page: p, pageSize: s }) {
   page.value = p

@@ -3,15 +3,13 @@
     <div class="sw-card">
       <div class="am-head">
         <div>
-          <div class="am-title">AGV 地图动画</div>
-          <div class="am-sub">
-            回放已派车和执行中的任务。路网含 {{ nodes.length }} 个节点、{{ edges.length }} 条边，距离单位为毫米。
-          </div>
+          <div class="am-title">任务回放</div>
+          <div class="am-sub">{{ nodes.length }} 个节点 · {{ edges.length }} 条通道</div>
         </div>
         <div class="am-kpi" v-if="routes.length">
-          <span class="hi">有任务 <b>{{ activeAgvCount }}</b> 台</span>
+          <span class="hi">任务车辆 <b>{{ activeAgvCount }}</b> 台</span>
           <span class="hi">总里程 <b>{{ (totalMm / 1000).toFixed(1) }}</b> m</span>
-          <span class="hi">预计跑完 <b>{{ fmtDuration(etaSeconds) }}</b></span>
+          <span class="hi">预计用时 <b>{{ fmtDuration(etaSeconds) }}</b></span>
         </div>
       </div>
 
@@ -46,7 +44,8 @@
 
       <div class="am-hint" :class="{ 'is-playing': playing }">
         <span class="dot-mark"></span>
-        {{ hintText }}
+        <span>{{ hintText }}</span>
+        <span v-if="tasks.length" class="am-handling">{{ handlingText }}</span>
       </div>
 
       <div class="am-canvas" v-loading="loading">
@@ -175,7 +174,7 @@
           <span class="c1">车辆</span>
           <span class="c2">状态</span>
           <span class="c3">电量</span>
-          <span class="c4">任务序列（空驶 → 载货）</span>
+          <span class="c4">任务序列</span>
           <span class="c5">进度</span>
         </div>
         <div v-for="r in rows" :key="r.code" class="am-row">
@@ -199,23 +198,12 @@
                 {{ i > 0 ? '→' : '' }}{{ t.from_node_code }}→{{ t.to_node_code }}
               </span>
             </template>
-            <span v-else class="am-idle">无在执行任务（停在 {{ r.node || '未知节点' }}）</span>
+            <span v-else class="am-idle">待命 · {{ r.node || '未知节点' }}</span>
           </span>
           <span class="c5">
             <span class="am-bar"><i :style="{ width: r.pct + '%', background: r.color }"></i></span>
             <em>{{ r.pct.toFixed(0) }}%</em>
           </span>
-        </div>
-      </div>
-
-      <div class="am-foot">
-        <div>
-          预计用时为<b>行驶里程 ÷ 台账车速 + 各趟装卸时间</b>。{{ handlingText }}
-          灰色虚线表示空驶，彩色实线表示载货。车辆到达送货点后停留，路线不可达的车辆停在原地。
-        </div>
-        <div class="am-note">
-          派车后，车辆台账即显示运行中。搬运任务点击「开始」后才从「已派车」转为「执行中」。
-          回放从车辆登记位置出发，先执行已开始的任务，再按下发的计划时间行驶。没有计划时间的任务按优先级和编号排列。
         </div>
       </div>
     </div>
@@ -700,19 +688,18 @@ const rows = computed(() =>
 
 const handlingText = computed(() => {
   const times = tasks.value.map((t) => t.handling_seconds)
-  if (times.some((t) => t == null)) return '未提供装卸时间的任务仅计算行驶时间。'
-  if (times.length && new Set(times).size === 1) return `每趟装卸停留 ${fmtDuration(times[0])}。`
-  return '装卸时长由搬运任务接口提供。'
+  if (times.some((t) => t == null)) return '装卸时长缺失'
+  if (new Set(times).size === 1) return `每趟装卸 ${fmtDuration(times[0])}`
+  return `每趟装卸 ${fmtDuration(Math.min(...times))} 至 ${fmtDuration(Math.max(...times))}`
 })
 
 const hintText = computed(() => {
-  if (loading.value) return '正在加载路网与车辆'
-  if (!nodes.value.length) return '路网为空，请先用 import_road_network 导入节点和道路。'
-  if (!tasks.value.length) return '当前没有已派车或执行中的任务。请在「调度工作台」生成并下发方案，再刷新地图。'
-  if (!activeAgvCount.value) return '没有可回放的路线，请检查车辆位置和路网连通性。'
-  if (!playing.value && elapsed.value === 0) return '点「播放」开始回放；灰色虚线是空驶，彩色实线是载货'
-  if (elapsed.value >= maxSeconds.value) return '回放结束，点「重置」可再放一遍'
-  return `车辆在送货点停留时，里程保持不变，时间进度继续推进。${handlingText.value}`
+  if (loading.value) return '正在加载'
+  if (!nodes.value.length) return '暂无路网'
+  if (!tasks.value.length) return '暂无已派车或执行中的任务'
+  if (!activeAgvCount.value) return '暂无可用路线'
+  const stops = rows.value.filter(r => r.dwell).length
+  return `任务 ${tasks.value.length} 单 · 装卸中 ${stops} 台`
 })
 
 function fmtDuration(sec) {
@@ -840,8 +827,7 @@ onBeforeUnmount(pauseAnim)
 .am-bar i { display: block; height: 100%; }
 .am-row em { font-style: normal; margin-left: 8px; color: #6b7280; }
 
-.am-foot { padding-top: 12px; font-size: 12px; color: #6b7280; line-height: 1.75; }
-.am-note { margin-top: 6px; color: #8a97a6; }
+.am-handling { margin-left: auto; font-variant-numeric: tabular-nums; }
 
 /* 地图局部主题。轨迹、车身、表格共用同一套车辆色，切换主题不重置回放。 */
 .am-forge, .am-legend .am-forge { display: none; }
@@ -873,7 +859,7 @@ html[data-theme="forge"] .am-title::before {
   content: ''; display: inline-block; width: 21px; height: 14px; margin-right: 9px;
   background: repeating-linear-gradient(115deg, var(--am-brass) 0 4px, transparent 4px 7px);
 }
-html[data-theme="forge"] .am-page :is(.am-sub, .am-label, .am-kpi, .am-foot, .am-note, .am-row em, .am-idle) {
+html[data-theme="forge"] .am-page :is(.am-sub, .am-label, .am-kpi, .am-row em, .am-idle) {
   color: var(--am-muted);
 }
 html[data-theme="forge"] .am-kpi {

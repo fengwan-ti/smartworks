@@ -4,13 +4,10 @@
       <div class="sw-metric">
         <div class="sw-metric__label">车辆总数</div>
         <div class="sw-metric__value">{{ agvs.length }}<span class="sw-metric__unit">台</span></div>
-        <div class="sw-metric__foot">载重分别是
-          {{ agvs.map((a) => a.capacity_kg).join(' / ') || '—' }} kg</div>
       </div>
       <div class="sw-metric">
         <div class="sw-metric__label">空闲</div>
         <div class="sw-metric__value">{{ countBy('idle') }}<span class="sw-metric__unit">台</span></div>
-        <div class="sw-metric__foot">只有空闲车能被派活</div>
       </div>
       <div class="sw-metric">
         <div class="sw-metric__label">运行中</div>
@@ -19,15 +16,15 @@
       <div class="sw-metric" :class="{ 'sw-metric--danger': lowBattery.length > 0 }">
         <div class="sw-metric__label">低电量（&lt;30%）</div>
         <div class="sw-metric__value">{{ lowBattery.length }}<span class="sw-metric__unit">台</span></div>
-        <div class="sw-metric__foot">
-          {{ lowBattery.length ? lowBattery.map((a) => a.code).join('、') : '都还有电' }}
+        <div class="sw-metric__foot" v-if="lowBattery.length">
+          {{ lowBattery.map((a) => a.code).join('、') }}
         </div>
       </div>
     </div>
 
     <div class="sw-card">
       <div class="sw-toolbar">
-        <span style="font-weight: 600">AGV 台账</span>
+        <span class="sw-sub" style="align-self: center">车辆状态</span>
         <el-select v-model="filter.status" clearable placeholder="全部状态"
                    style="width: 140px; margin-left: 12px" @change="load">
           <el-option label="空闲" value="idle" />
@@ -36,8 +33,8 @@
           <el-option label="维护中" value="maintenance" />
         </el-select>
         <el-button :loading="loading" style="margin-left: auto" @click="refreshAll">刷新</el-button>
-        <el-button @click="$router.push('/logistics/agv-map')">看地图</el-button>
-        <el-button @click="openEdit()">新增车辆</el-button>
+        <el-button @click="$router.push('/logistics/agv-map')">AGV 地图</el-button>
+        <el-button type="primary" @click="openEdit()">新增车辆</el-button>
       </div>
 
       <BaseTable :columns="columns" :rows="agvs" :total="agvs.length" :show-pagination="false">
@@ -77,9 +74,6 @@
     <div class="sw-card">
       <div class="sw-toolbar">
         <span style="font-weight: 600">累计工作量</span>
-        <span class="sw-sub" style="align-self: center">
-          空驶里程 ÷（空驶 + 载货）就是这台车的空驶率，W5 调度要压的就是它
-        </span>
       </div>
       <BaseTable :columns="workloadColumns" :rows="workload" :total="workload.length"
                  :show-pagination="false">
@@ -111,11 +105,9 @@
         </el-form-item>
         <el-form-item label="速度(mm/s)" prop="speed">
           <el-input-number v-model="form.speed" :min="1" :step="100" />
-          <span class="sw-sub" style="margin-left: 8px">1000 mm/s = 3.6 km/h</span>
         </el-form-item>
         <el-form-item label="电量/状态">
           <span class="sw-sub">电量 {{ form.battery }}% · {{ statusLabel(form.status) }}</span>
-          <span class="sw-sub" style="margin-left: 8px">这两项由充电和跑任务改</span>
         </el-form-item>
         <el-form-item label="启用">
           <el-switch v-model="form.is_active" />
@@ -297,7 +289,7 @@ async function onSave() {
 
 async function onCharge(row) {
   const confirmed = await ElMessageBox.confirm(
-    `给 ${row.code} 充电？电量会直接补到 100%，状态回到空闲。`,
+    `确认将 ${row.code} 充电至 100% 并恢复空闲？`,
     '充电',
     { confirmButtonText: '充电', cancelButtonText: '取消' }
   ).catch(() => false)
@@ -333,7 +325,7 @@ onMounted(refreshAll)
   font-size: 13px;
 }
 .sw-danger-text {
-  color: #d9534f;
+  color: var(--el-color-danger);
   font-weight: 600;
 }
 </style>

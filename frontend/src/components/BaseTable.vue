@@ -31,15 +31,14 @@
       :total="total"
       :current-page="page"
       :page-size="pageSize"
-      :page-sizes="[10, 20, 50, 100]"
-      @current-change="onPageChange"
-      @size-change="onSizeChange"
+      :page-sizes="[10, 20, 30, 50, 100]"
+      @current-change="onChange($event, pageSize)"
+      @size-change="onChange(1, $event)"
     />
   </div>
 </template>
 
 <script setup>
-import { ref } from 'vue'
 
 /**
  * 通用分页表格。
@@ -57,13 +56,12 @@ const props = defineProps({
   columns: { type: Array, default: () => [] },
   rows: { type: Array, default: () => [] },
   total: { type: Number, default: 0 },
+  page: { type: Number, default: 1 },
+  pageSize: { type: Number, default: 20 },
   showPagination: { type: Boolean, default: true }
 })
 
 const emit = defineEmits(['change'])
-
-const page = ref(1)
-const pageSize = ref(10)
 
 /** 普通列取值，null 显示空字符串而不是 "null" */
 function display(row, prop) {
@@ -71,14 +69,8 @@ function display(row, prop) {
   return v === null || v === undefined ? '' : v
 }
 
-function onPageChange(value) {
-  page.value = value
-  emit('change', { page: page.value, pageSize: pageSize.value })
-}
-
-function onSizeChange(value) {
-  pageSize.value = value
-  page.value = 1
-  emit('change', { page: page.value, pageSize: pageSize.value })
+function onChange(page, pageSize) {
+  if (pageSize === props.pageSize && page === props.page) return
+  emit('change', { page: pageSize === props.pageSize ? page : 1, pageSize })
 }
 </script>

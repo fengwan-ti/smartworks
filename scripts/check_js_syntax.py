@@ -70,8 +70,8 @@ def to_cjs(code):
     code = re.sub(r"\bexport\s+default\s+", 'const __default = ', code)
     code = re.sub(r"\bexport\s*\{[^}]*\}\s*(?:from\s*['\"][^'\"]+['\"])?", '', code, flags=re.S)
     code = re.sub(r"\bexport\s*\*\s*from\s*['\"][^'\"]+['\"]", '', code)
-    # import.meta.env 只在 ESM 里合法，检查时替换成空对象
-    code = code.replace('import.meta.env', '{}').replace('import.meta', '{}')
+    # 保留对象表达式语义，避免行首 import.meta.hot 被解析成语句块。
+    code = code.replace('import.meta.env', '({})').replace('import.meta', '({})')
     return code
 
 

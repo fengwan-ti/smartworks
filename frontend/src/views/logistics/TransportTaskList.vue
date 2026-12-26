@@ -25,24 +25,24 @@
         <div class="sw-metric__label">今日空驶率</div>
         <div class="sw-metric__value">{{ pct(board.empty_ratio) }}</div>
         <div class="sw-metric__foot">
-          空驶 ÷ 总里程（只算已派车任务）· 车 {{ board.agv_idle }}空闲/{{ board.agv_busy }}在跑
+          空闲 {{ board.agv_idle }} 台 · 运行中 {{ board.agv_busy }} 台
         </div>
       </div>
     </div>
 
     <div class="sw-card">
       <div class="sw-toolbar">
-        <span style="font-weight: 600">搬运任务</span>
+        <span style="font-weight: 600">任务队列</span>
         <el-button :loading="loading" style="margin-left: auto" @click="refreshAll">刷新</el-button>
         <el-button type="primary" :loading="assigning" :disabled="!board.pending"
                    @click="onAssignPending">
-          一键派完（{{ board.pending }}）
+          批量派车（{{ Math.min(board.pending || 0, 50) }}）
         </el-button>
       </div>
 
-      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch" @reset="onReset" />
+      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch" />
 
-      <BaseTable :columns="columns" :rows="rows" :total="total" @change="onPageChange">
+      <BaseTable :columns="columns" :rows="rows" :total="total" :page="page" :page-size="pageSize" @change="onPageChange">
         <template #code="{ row }">
           <div>{{ row.code }}</div>
           <div class="sw-sub">{{ row.ref_doc || '手工创建' }}</div>
@@ -135,9 +135,6 @@
         </el-descriptions-item>
         <el-descriptions-item label="备注">{{ current.remark || '—' }}</el-descriptions-item>
       </el-descriptions>
-      <p class="sw-sub" style="margin-top: 12px">
-        空驶里程只有在派过车之后才有值 —— 派单前不知道车在哪，就不知道要空跑多远。
-      </p>
     </el-drawer>
   </div>
 </template>
@@ -292,11 +289,6 @@ function onSearch(params) {
   load()
 }
 
-function onReset() {
-  query.value = {}
-  page.value = 1
-  load()
-}
 
 function onPageChange({ page: p, pageSize: s }) {
   page.value = p
@@ -343,7 +335,7 @@ async function onDone(row) {
 async function onCancel(row) {
   const confirmed = await ElMessageBox.confirm(
     `取消任务 ${row.code}？取消后不能恢复。`, '取消任务',
-    { confirmButtonText: '取消任务', cancelButtonText: '再想想', type: 'warning' }
+    { confirmButtonText: '取消任务', cancelButtonText: '返回', type: 'warning' }
   ).catch(() => false)
   if (!confirmed) return
   try {
@@ -362,11 +354,11 @@ async function onAssignPending() {
     const failed = (res?.results || []).filter((r) => !r.ok)
     if (failed.length) {
       ElMessage.warning(
-        `派了 ${res.assigned}/${res.total} 单，${failed.length} 单失败：`
+        `派车 ${res.assigned}/${res.total} 单 · 失败 ${failed.length} 单 · `
         + `${failed[0].code || ''} ${failed[0].message || failed[0].reason || ''}`
       )
     } else {
-      ElMessage.success(`已派完 ${res.assigned} 单`)
+      ElMessage.success(`已派车 ${res.assigned} 单`)
     }
     await refreshAll()
   } catch (e) {

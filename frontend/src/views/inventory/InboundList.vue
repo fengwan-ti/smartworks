@@ -1,11 +1,11 @@
 <template>
   <div class="sw-page">
     <div class="sw-card">
-      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch" @reset="onReset">
+      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch">
         <el-button type="primary" @click="openCreate">新增入库单</el-button>
       </SearchForm>
 
-      <BaseTable :columns="columns" :rows="rows" :total="total" @change="onPageChange">
+      <BaseTable :columns="columns" :rows="rows" :total="total" :page="page" :page-size="pageSize" @change="onPageChange">
         <template #status="{ row }">
           <StatusTag :value="row.status" :map="statusMap" />
         </template>
@@ -44,9 +44,9 @@
               <el-input v-model="item.batch_no" placeholder="批次号" style="width: 130px" />
               <el-input-number v-model="item.qty" :min="0.001" :precision="3" placeholder="数量" style="width: 140px" />
               <el-date-picker v-model="item.expire_date" type="date" value-format="YYYY-MM-DD" placeholder="有效期" style="width: 140px" />
-              <el-button link type="danger" @click="form.items.splice(i, 1)">删</el-button>
+              <el-button link type="danger" @click="form.items.splice(i, 1)">删除</el-button>
             </div>
-            <el-button size="small" @click="addItemRow">+ 加一行</el-button>
+            <el-button size="small" @click="addItemRow">添加明细</el-button>
           </div>
         </el-form-item>
       </el-form>
@@ -148,9 +148,6 @@ function onSearch(params) {
   query.value = params
   page.value = 1
   load()
-}
-function onReset() {
-  query.value = {}
 }
 function onPageChange({ page: p, pageSize: s }) {
   page.value = p

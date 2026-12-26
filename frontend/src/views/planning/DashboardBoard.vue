@@ -1,21 +1,12 @@
 <template>
-  <div class="d-page">
-    <el-card shadow="never">
-      <template #header>
-        <div class="head">
-          <div>
-            <div class="title">生产看板（W7）</div>
-            <div class="sub">
-              数据源：排产方案 / 工单工序状态 / C 的报工汇总（I-08）
-              <span v-if="data && data.plan"> · 最新方案 {{ data.plan.code }}</span>
-            </div>
-          </div>
-          <div class="actions">
-            <el-button @click="load">刷新</el-button>
-          </div>
+  <div class="sw-page">
+    <div class="sw-card">
+      <div class="head">
+        <div class="title">生产概览 <span v-if="data?.plan" class="plan-code">{{ data.plan.code }}</span></div>
+        <div class="actions">
+          <el-button @click="load">刷新</el-button>
         </div>
-      </template>
-
+      </div>
       <template v-if="data">
         <div class="kpi-row">
           <div class="kpi"><div class="kpi-num">{{ data.work_order_count }}</div><div class="kpi-label">工单总数</div></div>
@@ -43,7 +34,7 @@
         </div>
 
         <el-row :gutter="16" class="mini-row">
-          <el-col :span="8">
+          <el-col :xs="24" :sm="12" :lg="8">
             <el-card shadow="never" class="mini-card">
               <div class="card-sub-title">延迟工单</div>
               <template v-if="data.delayed_work_orders.length">
@@ -56,12 +47,12 @@
               <el-empty v-else description="没有延迟工单" :image-size="46" />
             </el-card>
           </el-col>
-          <el-col :span="8">
+          <el-col :xs="24" :sm="12" :lg="9">
             <el-card shadow="never" class="mini-card">
-              <div class="card-sub-title">瓶颈设备（单台覆盖工序）</div>
+              <div class="card-sub-title">单机瓶颈</div>
               <el-table :data="data.bottlenecks" border size="small" v-if="data.bottlenecks.length">
                 <el-table-column prop="label" label="工序" width="80" />
-                <el-table-column prop="equipment" label="设备" width="110" />
+                <el-table-column prop="equipment" label="设备" min-width="96" />
                 <el-table-column prop="capacity_per_hour" label="件/h" width="70" align="right" />
                 <el-table-column label="负荷" width="70" align="right">
                   <template #default="{ row }">{{ row.load == null ? '—' : row.load + '%' }}</template>
@@ -70,29 +61,29 @@
               <el-empty v-else description="没有单台瓶颈" :image-size="46" />
             </el-card>
           </el-col>
-          <el-col :span="8">
+          <el-col :xs="24" :sm="24" :lg="7">
             <el-card shadow="never" class="mini-card">
-              <div class="card-sub-title">齐套状态（最近一次检查）</div>
+              <div class="card-sub-title">物料齐套</div>
               <template v-if="data.kit">
                 <div class="mini-line"><b>{{ data.kit.mps_code }}</b></div>
-                <el-tag :type="data.kit.ready ? 'success' : 'danger'" size="small">
+                <div class="mini-line"><el-tag :type="data.kit.ready ? 'success' : 'danger'" size="small">
                   {{ data.kit.ready ? '齐套' : '缺料 ' + data.kit.shortage_count + ' 项' }}
                 </el-tag>
-                <span class="mini-sub" v-if="data.kit.checked_at">{{ data.kit.checked_at.slice(0, 19) }}</span>
+                <span class="mini-sub" v-if="data.kit.checked_at">{{ data.kit.checked_at.replace('T', ' ').slice(0, 16) }}</span></div>
               </template>
-              <el-empty v-else description="还没有做过齐套检查" :image-size="46" />
+              <el-empty v-else description="暂无检查记录" :image-size="46" />
             </el-card>
           </el-col>
         </el-row>
 
         <el-row :gutter="16">
-          <el-col :span="16">
+          <el-col :xs="24" :sm="15">
             <div class="card-sub-title">工单工序进度</div>
             <div ref="chartEl" class="chart"></div>
           </el-col>
-          <el-col :span="8">
+          <el-col :xs="24" :sm="9">
             <div class="card-sub-title">最新方案设备负荷</div>
-            <el-table :data="loadRows" border size="small">
+            <el-table :data="loadRows" border size="small" max-height="184">
               <el-table-column prop="name" label="设备" />
               <el-table-column prop="load" label="负荷%" width="90" align="right" />
             </el-table>
@@ -106,8 +97,8 @@
 
         <div class="card-sub-title">工单明细</div>
         <el-table :data="data.work_orders" border stripe size="small">
-          <el-table-column prop="code" label="工单号" width="130" />
-          <el-table-column prop="product_code" label="产品" width="120" />
+          <el-table-column prop="code" label="工单号" min-width="148" />
+          <el-table-column prop="product_code" label="产品" min-width="120" />
           <el-table-column prop="qty" label="数量" width="90" align="right" />
           <el-table-column prop="due_date" label="交期" width="110" />
           <el-table-column prop="status_label" label="状态" width="90" />
@@ -124,12 +115,13 @@
           </el-table-column>
         </el-table>
       </template>
-    </el-card>
+    </div>
   </div>
 </template>
 
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { forgeTheme, reducedMotion } from '@/composables/useMotion'
 import { usePolling } from '@/composables/usePolling'
 import * as echarts from 'echarts'
 import { fetchDashboard } from '@/api/planning'
@@ -161,23 +153,32 @@ function render() {
   if (!chartEl.value || !data.value) return
   if (!chart) chart = echarts.init(chartEl.value)
   const rows = data.value.work_orders || []
+  const forge = forgeTheme.value
+  const ink = forge ? '#c3d1ca' : '#536477'
   chart.setOption({
-    tooltip: { trigger: 'axis' },
-    legend: { data: ['已完成工序', '未完成工序'] },
-    grid: { left: 40, right: 20, top: 40, bottom: 70 },
-    xAxis: { type: 'category', data: rows.map((r) => r.code.slice(-4)), axisLabel: { rotate: 30 } },
-    yAxis: { type: 'value', name: '工序数' },
+    animation: !reducedMotion.value,
+    animationDuration: 400,
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' },
+      backgroundColor: forge ? '#111c20' : '#fff', borderColor: forge ? '#526568' : '#dcdfe6',
+      textStyle: { color: ink } },
+    legend: { data: ['已完成工序', '未完成工序'], textStyle: { color: ink } },
+    grid: { left: 15, right: 24, top: 42, bottom: 10, containLabel: true },
+    xAxis: { type: 'category', data: rows.map((r) => r.code),
+      axisLabel: { color: ink, rotate: 25, formatter: v => v.slice(-4) } },
+    yAxis: { type: 'value', minInterval: 1, axisLabel: { color: ink },
+      splitLine: { lineStyle: { color: forge ? '#394a4e' : '#e4e7ed' } } },
     series: [
       { name: '已完成工序', type: 'bar', stack: 'ops', data: rows.map((r) => r.operations_done),
-        itemStyle: { color: '#67c23a' } },
+        barMaxWidth: 38, itemStyle: { color: forge ? '#52c9b0' : '#67c23a' } },
       { name: '未完成工序', type: 'bar', stack: 'ops',
         data: rows.map((r) => Math.max(r.operations_total - r.operations_done, 0)),
-        itemStyle: { color: '#e6a23c' } },
+        itemStyle: { color: forge ? '#efb761' : '#e6a23c' } },
     ],
   })
 }
 
 function onResize() { chart && chart.resize() }
+watch([forgeTheme, reducedMotion], render, { flush: 'post' })
 // 生产看板常挂在车间大屏上，60 秒刷一次（比告警慢，因为工单变化没那么频繁）
 usePolling(load, 60000)
 
@@ -189,19 +190,20 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.d-page { padding: 14px; }
-.head { display: flex; justify-content: space-between; align-items: flex-start; }
+.head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 .title { font-size: 16px; font-weight: 600; color: var(--sw-primary); }
-.sub { font-size: 12px; color: #8a8f99; margin-top: 4px; }
+.plan-code { font-size: 13px; color: var(--el-text-color-secondary); margin-left: 8px; font-weight: 400; }
 .kpi-row { display: flex; gap: 12px; flex-wrap: wrap; margin: 6px 0 14px; }
-.mini-row { margin-bottom: 8px; }
-.mini-card { min-height: 150px; }
-.mini-line { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; font-size: 13px; }
-.mini-sub { margin-left: auto; font-size: 12px; color: #8a8f99; }
-.kpi { flex: 1; min-width: 110px; background: #f5f7fa; border-radius: 6px; padding: 8px 12px; }
-.kpi.warn { background: #fef0f0; }
+.mini-row { margin-bottom: 8px; row-gap: 10px; }
+.mini-card { height: 100%; --el-card-padding: 14px; }
+.mini-line { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; font-size: 13px; flex-wrap: wrap; }
+.mini-sub { margin-left: auto; font-size: 12px; color: var(--el-text-color-secondary); }
+.kpi { flex: 1; min-width: 110px; background: var(--well, #f5f7fa); border-radius: 5px; padding: 10px 12px; border-left: 3px solid var(--sw-primary); }
+.kpi.warn { background: var(--el-color-danger-light-9); border-color: var(--el-color-danger); }
+.kpi.warn .kpi-num { color: var(--el-color-danger); }
 .kpi-num { font-size: 20px; font-weight: 600; color: var(--sw-primary); }
-.kpi-label { font-size: 12px; color: #8a8f99; }
-.card-sub-title { font-size: 13px; font-weight: 600; color: #606266; margin: 10px 0 6px; }
+.kpi-label { font-size: 12px; color: var(--el-text-color-secondary); }
+.card-sub-title { font-size: 14px; font-weight: 600; color: var(--el-text-color-primary); margin: 12px 0 10px; }
+.mini-card .card-sub-title { margin-top: 0; }
 .chart { width: 100%; height: 300px; }
 </style>

@@ -1,17 +1,9 @@
 <template>
   <div class="sw-page">
     <div class="sw-card">
-      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch" @reset="onReset" />
+      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch" />
 
-      <el-alert
-        type="info"
-        :closable="false"
-        show-icon
-        class="tip"
-        title="数据字典是全系统的「统一取值」来源：工单状态、设备状态、工序类型、换型来源等都从这里取。前端不写死选项，改字典即改全局。"
-      />
-
-      <BaseTable :columns="columns" :rows="rows" :total="total" @change="onPageChange">
+      <BaseTable :columns="columns" :rows="rows" :total="total" :page="page" :page-size="pageSize" @change="onPageChange">
         <template #type="{ row }">
           <el-tag size="small" effect="plain" class="mono">{{ row.dict_type }}</el-tag>
         </template>
@@ -93,11 +85,6 @@ function onSearch(params) {
   page.value = 1
   load()
 }
-function onReset() {
-  query.value = {}
-  page.value = 1
-  load()
-}
 function onPageChange({ page: p, pageSize: s }) {
   page.value = p
   pageSize.value = s
@@ -108,9 +95,6 @@ onMounted(load)
 </script>
 
 <style scoped>
-.tip {
-  margin: 4px 0 14px;
-}
 .mono {
   font-family: Consolas, Monaco, monospace;
 }

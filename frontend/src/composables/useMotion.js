@@ -30,6 +30,7 @@ const stop = watchEffect(() => {
   const root = document.documentElement
   root.dataset.motion = reducedMotion.value ? 'reduced' : 'full'
   root.dataset.theme = forgeTheme.value ? 'forge' : 'classic'
+  root.classList.toggle('dark', forgeTheme.value)
 }, { flush: 'sync' })
 
 if (import.meta.hot) {

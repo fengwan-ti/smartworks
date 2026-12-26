@@ -2,25 +2,24 @@
   <div class="sw-page">
     <el-row :gutter="14">
       <!-- 左：头像捏脸 -->
-      <el-col :span="15">
+      <el-col :xs="24" :sm="24" :lg="15">
         <div class="sw-card">
           <div class="card-title">
             <span>我的头像</span>
-            <span class="dim small">点一下即时预览，满意了再点右下角保存</span>
           </div>
           <AvatarPicker
             v-model:style-key="styleKey"
             v-model:config="config"
           />
           <div class="save-row">
-            <el-button @click="onRandomAll">换一个随机的</el-button>
+            <el-button @click="onRandomAll">随机头像</el-button>
             <el-button type="primary" :loading="saving" @click="onSaveAvatar">保存头像</el-button>
           </div>
         </div>
       </el-col>
 
       <!-- 右：账号信息 + 改密码 -->
-      <el-col :span="9">
+      <el-col :xs="24" :sm="24" :lg="9">
         <div class="sw-card">
           <div class="card-title"><span>账号</span></div>
           <div class="me">
@@ -58,8 +57,7 @@
             type="warning"
             :closable="false"
             show-icon
-            title="改密码后需要重新登录"
-            description="保存密码会清掉当前登录凭证，属于安全惯例。"
+            title="修改后需重新登录"
           />
           <div class="save-row">
             <el-button type="primary" :loading="savingPwd" @click="onSavePwd">修改密码</el-button>
@@ -185,18 +183,12 @@ onMounted(async () => {
   justify-content: space-between;
   font-size: 14px;
   font-weight: 700;
-  color: #162e58;
+  color: var(--sw-primary);
   padding-bottom: 10px;
-  border-bottom: 1px solid #eef1f5;
+  border-bottom: 1px solid var(--el-border-color-light);
   margin-bottom: 12px;
 }
-.dim {
-  color: #9aa7b4;
-}
-.small {
-  font-size: 11px;
-  font-weight: 400;
-}
+.sw-card + .sw-card { margin-top: 14px; }
 .save-row {
   display: flex;
   justify-content: flex-end;
@@ -212,14 +204,17 @@ onMounted(async () => {
 .me-name {
   font-size: 15px;
   font-weight: 600;
-  color: #162e58;
+  color: var(--sw-primary);
 }
 .me-sub {
   font-size: 12px;
-  color: #8a8f98;
+  color: var(--el-text-color-secondary);
   margin-top: 2px;
 }
 .me-desc {
   margin-top: 4px;
+}
+@media (max-width: 1199px) {
+  .el-col + .el-col { margin-top: 14px; }
 }
 </style>

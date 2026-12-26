@@ -1,171 +1,132 @@
 <template>
   <div class="sw-page workshop">
-    <section v-if="forgeTheme" class="console-panel">
-      <WorkshopGauge :count="actionableCount" :total="todoCards.length" />
+    <section class="console-panel">
+      <WorkshopGauge v-if="forgeTheme" :count="pending.length" :total="cards.length" />
       <div class="console-copy">
-        <div class="engraving">SMARTWORKS <i></i> CONTROL ROOM</div>
+        <div v-if="forgeTheme" class="engraving">SMARTWORKS <i></i> CONTROL ROOM</div>
         <h1>车间总控台</h1>
         <div class="console-status">
-          <span class="signal" :class="{ synced: updated && !stale }"></span>
-          {{ stale ? '刷新失败' : updated ? '更新于 ' + updated : '正在读取数据' }}
-          <span v-if="todoCards.length">{{ todoCards.length }} 类事项中有 {{ actionableCount }} 类待处理</span>
+          <i class="signal" :class="{ synced: updated && !stale }"></i>
+          {{ stale ? '刷新失败' : updated ? '更新 ' + updated : '加载中' }}
+          <span v-if="updated">待处理 {{ pending.length }} / {{ cards.length }} 类</span>
+          <button type="button" class="reload" :disabled="loading" aria-label="刷新工作台" @click="load">
+            <el-icon><Refresh /></el-icon>
+          </button>
         </div>
       </div>
-      <div class="console-links">
-        <router-link v-if="canSee('/equipment/oee')" to="/equipment/oee">
-          <el-icon><Odometer /></el-icon> OEE 分析 <span>→</span>
-        </router-link>
-        <router-link v-if="canSee('/logistics/agv-map')" to="/logistics/agv-map">
-          <el-icon><Van /></el-icon> AGV 地图 <span>→</span>
+      <div v-if="quickLinks.length" class="console-links">
+        <router-link v-for="link in quickLinks" :key="link.path" :to="link.path">
+          <el-icon><component :is="link.icon" /></el-icon>{{ link.label }} <span>→</span>
         </router-link>
       </div>
     </section>
-    <!-- 顶部：关键数字（全部来自一个聚合接口） -->
-    <div class="kpi-row">
-      <div v-for="(k, i) in kpis" :key="k.label" class="kpi" :style="{ '--order': i }">
-        <div class="kpi-num" :style="{ color: forgeTheme ? undefined : k.color }">
-          <el-icon v-if="forgeTheme"><component :is="kpiIcons[i]" /></el-icon>
-          <MotionValue :value="k.value" />
-        </div>
-        <div class="kpi-label">{{ k.label }}</div>
-        <div class="kpi-sub">{{ k.sub }}</div>
+
+    <section class="sw-card action-panel">
+      <header>
+        <h2><el-icon><Bell /></el-icon>优先处理</h2>
+        <span v-if="pending.length" class="summary-count">紧急 {{ urgent }} 类　一般 {{ pending.length - urgent }} 类</span>
+      </header>
+      <div v-if="pending.length" class="todo-grid">
+        <router-link v-for="c in pending" :key="c.key" class="todo-card" :class="'lv-' + c.level" :to="c.path">
+          <span class="todo-label">{{ c.label }}</span>
+          <span class="todo-count"><MotionValue :value="c.count" /></span>
+          <span class="go" aria-hidden="true">→</span>
+        </router-link>
       </div>
+      <div v-else class="empty">{{ stale ? '数据暂不可用' : updated ? '暂无待处理事项' : '加载中' }}</div>
+    </section>
+
+    <nav v-if="flow.length" class="sw-card flow" aria-label="生产流程">
+      <header><h2><el-icon><Connection /></el-icon>生产流程</h2></header>
+      <div class="flow-links">
+        <router-link v-for="(step, i) in flow" :key="step.path" :to="step.path">
+          <span class="flow-index">{{ String(i + 1).padStart(2, '0') }}</span>
+          <el-icon><component :is="step.icon" /></el-icon>
+          {{ step.label }}
+        </router-link>
+      </div>
+    </nav>
+
+    <div class="boards">
+      <section class="sw-card resources">
+        <header><h2><el-icon><SetUp /></el-icon>车间资源</h2></header>
+        <div class="kpi-row">
+          <component v-for="(k, i) in kpis" :key="k.key" :is="canSee(k.path) ? 'router-link' : 'div'"
+            class="kpi" :to="canSee(k.path) ? k.path : undefined" :style="{ '--order': i }">
+            <el-icon><component :is="k.icon" /></el-icon>
+            <span class="kpi-label">{{ k.label }}</span>
+            <strong class="kpi-num"><MotionValue :value="data.kpi?.[k.key]" /></strong>
+          </component>
+        </div>
+      </section>
+      <section class="sw-card network">
+        <header>
+          <h2><el-icon><Share /></el-icon>物流路网</h2>
+          <el-tag v-if="network" size="small" :type="network.is_connected ? 'success' : 'danger'">
+            {{ network.is_connected ? '全连通' : '孤立节点 ' + network.isolated_count }}
+          </el-tag>
+        </header>
+        <template v-if="network">
+          <dl class="network-stats">
+            <div><dt>节点</dt><dd>{{ network.node_count }}</dd></div>
+            <div><dt>路段</dt><dd>{{ network.edge_count }}</dd></div>
+            <div><dt>装卸点</dt><dd>{{ network.dock_count }}</dd></div>
+            <div><dt>单向路段</dt><dd>{{ network.one_way_edges }}</dd></div>
+          </dl>
+          <div v-if="network.isolated_count" class="isolated">{{ network.isolated_nodes?.join('、') }}</div>
+          <div class="network-actions">
+            <router-link v-if="canSee('/logistics/path')" to="/logistics/path">路径规划 <span>→</span></router-link>
+            <router-link v-if="canSee('/logistics/dispatch')" to="/logistics/dispatch">调度工作台 <span>→</span></router-link>
+          </div>
+        </template>
+        <div v-else class="empty">暂无路网数据</div>
+      </section>
     </div>
 
-    <div class="grid2">
-      <!-- 左：车间路网体检 -->
-      <div class="sw-card">
-        <div class="card-title">
-          <span><el-icon v-if="forgeTheme"><Connection /></el-icon> 车间路网</span>
-          <el-button link type="primary" @click="$router.push('/logistics/path')">
-            打开路径规划 →
-          </el-button>
+    <section class="sw-card other" v-if="other.length">
+      <header><h2><el-icon><List /></el-icon>其他事项</h2></header>
+      <div class="more-links">
+        <router-link v-for="c in other" :key="c.key" :to="c.path">
+          {{ c.label }} <b>{{ c.count }}</b>
+        </router-link>
+      </div>
+    </section>
+    <footer>
+      <el-button link @click="utility = '课程任务'">课程任务</el-button>
+      <el-button link @click="utility = '账号权限'">账号权限</el-button>
+      <el-button link @click="utility = '接口自检'">接口自检</el-button>
+    </footer>
+    <el-dialog :model-value="!!utility" :title="utility" width="560px" @close="utility = ''" destroy-on-close>
+      <template v-if="utility === '课程任务'">
+        <div class="sw-sub">人工登记完成 {{ data.task_done }} / {{ data.task_total }}</div>
+        <div class="task" v-for="t in data.tasks" :key="t.no">
+          <span>{{ t.no }}　{{ t.name }}</span>
+          <span>{{ t.owner }}</span>
+          <el-tag size="small" :type="t.status === 'done' ? 'success' : 'info'">
+            {{ t.status === 'done' ? '已完成' : '待确认' }}
+          </el-tag>
         </div>
-        <div v-if="network" class="health">
-          <div class="hrow">
-            <span class="hk">节点 / 边</span>
-            <span class="hv">{{ network.node_count }} / {{ network.edge_count }}</span>
-          </div>
-          <div class="hrow">
-            <span class="hk">装卸点 / 单向边</span>
-            <span class="hv">{{ network.dock_count }} / {{ network.one_way_edges }}</span>
-          </div>
-          <div class="hrow">
-            <span class="hk">连通性</span>
-            <span class="hv">
-              <el-tag :type="network.is_connected ? 'success' : 'danger'" size="small" effect="light">
-                {{ network.is_connected ? '全连通' : '存在孤立节点' }}
-              </el-tag>
-              <span v-if="!network.is_connected" class="dim">
-                （{{ network.isolated_count }} 个：{{ (network.isolated_nodes || []).join(', ') }}）
-              </span>
-            </span>
-          </div>
-          <div class="hrow">
-            <span class="hk">距离矩阵</span>
-            <span class="hv">
-              <el-button link type="primary" @click="$router.push('/logistics/path')">
-                {{ network.node_count * network.node_count }} 格，点开路径规划可查
-              </el-button>
-            </span>
-          </div>
-        </div>
-        <div v-else class="dim">未取到路网数据（可能尚未导入路网）</div>
-      </div>
-
-      <!-- 右：七项课程任务 -->
-      <div class="sw-card">
-        <div class="card-title">
-          <span><el-icon v-if="forgeTheme"><List /></el-icon> 七项课程任务</span>
-          <span class="dim small" title="人工维护的课程清单，提交代码不会自动更新此处">人工登记完成 {{ taskDone }} / {{ taskTotal }}</span>
-        </div>
-        <div class="tasks">
-          <div v-for="t in tasks" :key="t.no" class="task">
-            <span class="tno">{{ t.no }}</span>
-            <span class="tname">{{ t.name }}</span>
-            <span class="towner">{{ t.owner }}</span>
-            <el-tag :type="t.status === 'done' ? 'success' : 'info'" size="small" effect="light">
-              {{ t.status === 'done' ? '已登记完成' : '待确认' }}
-            </el-tag>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- 按角色的待办卡片：不同岗位登录看到的是自己该处理的事 -->
-    <div class="sw-card" v-if="todoCards.length">
-      <div class="card-title">
-        <span><el-icon v-if="forgeTheme"><Tickets /></el-icon> 我的待办</span>
-        <span class="dim small">
-          角色 {{ roleCodes.join(' / ') || '—' }} ｜
-          共 {{ todoCards.length }} 项，{{ actionableCount }} 项待处理
-        </span>
-      </div>
-      <div class="todo-grid">
-        <div
-          v-for="c in todoCards"
-          :key="c.key"
-          class="todo-card"
-          :class="'lv-' + c.level"
-          role="link"
-          tabindex="0"
-          @keydown.enter="go(c.path)"
-          @click="go(c.path)"
-        >
-          <div class="todo-label">{{ c.label }}</div>
-          <div class="todo-count"><MotionValue :value="c.count" /></div>
-          <div class="todo-foot">
-            <span class="todo-level">{{ levelText(c.level) }}</span>
-            <span class="todo-go">{{ needsAction(c) ? '去处理' : '查看详情' }} <span aria-hidden="true">→</span></span>
-          </div>
-        </div>
-      </div>
-      <div class="dim small todo-hint">
-        待处理项只统计数量大于零的警告和紧急卡片。<span v-if="forgeTheme">仪表显示它们占本页全部卡片的比例。</span>数据每 30 秒刷新一次。
-      </div>
-    </div>
-
-    <!-- 当前账号可见范围（权限演示用） -->
-    <div class="sw-card me-card" v-if="me">
-      <div class="card-title"><span>当前账号</span></div>
-      <div class="me-row">
-        <span class="me-name">{{ me.name }}（{{ me.username }}）</span>
-        <el-tag v-if="me.is_superuser" type="warning" size="small" effect="light">超级管理员</el-tag>
-        <span class="me-item">可见菜单目录 <b>{{ me.menu_dirs }}</b> 个</span>
-        <span class="me-item">接口权限码 <b>{{ me.permission_codes }}</b> 个</span>
-        <span class="me-hint">
-          用 planner / planner123 登录对比：目录只剩 3 个，用户与角色接口返回 403
-        </span>
-      </div>
-    </div>
-
-    <!-- 底部：接口自检 -->
-    <div class="sw-card">
-      <div class="card-title">
-        <span>接口自检</span>
-        <span class="dim small">验证统一响应体的三种形态：成功 / 分页 / 异常</span>
-      </div>
-      <el-space wrap>
-        <el-button @click="onDemoSuccess">1. 验证成功响应</el-button>
-        <el-button @click="onDemoPaginated">2. 验证分页响应</el-button>
-        <el-button type="danger" plain @click="onDemoError">3. 验证异常响应</el-button>
-      </el-space>
-      <pre v-if="lastResult" class="result">{{ lastResult }}</pre>
-    </div>
+      </template>
+      <el-descriptions v-else-if="utility === '账号权限' && data.me" :column="1" border>
+        <el-descriptions-item label="账号">{{ data.me.name }} · {{ data.me.username }}</el-descriptions-item>
+        <el-descriptions-item label="角色">{{ data.todo?.role_codes?.join(' / ') }}</el-descriptions-item>
+        <el-descriptions-item label="可见目录">{{ data.me.menu_dirs }}</el-descriptions-item>
+        <el-descriptions-item label="接口权限">{{ data.me.permission_codes }}</el-descriptions-item>
+      </el-descriptions>
+      <template v-else-if="utility === '接口自检'">
+        <el-space wrap>
+          <el-button @click="onDemoSuccess">正常响应</el-button>
+          <el-button @click="onDemoPaginated">分页响应</el-button>
+          <el-button type="danger" plain @click="onDemoError">异常响应</el-button>
+        </el-space>
+        <pre v-if="lastResult" class="result">{{ lastResult }}</pre>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-/**
- * 工作台（首页看板）。
- *
- * 数据来源：GET /analytics/dashboard/ —— 一个聚合接口返回全部数字。
- * 为什么不在前端并发发 5 个请求：
- *   首页是答辩第一眼，任何一个请求失败页面就残一块；一个接口要么全成要么全失败，
- *   状态明确、排查容易。实测稳态 8ms。
- */
 import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
 import MotionValue from '@/components/MotionValue.vue'
 import WorkshopGauge from '@/components/WorkshopGauge.vue'
 import { forgeTheme } from '@/composables/useMotion'
@@ -174,74 +135,59 @@ import request from '@/utils/request'
 import { usePolling } from '@/composables/usePolling'
 import { demoError, demoPaginated, demoSuccess } from '@/api/core'
 
-const router = useRouter()
 const userStore = useUserStore()
-const canSee = path => userStore.menus.some(menu =>
-  menu.path === path || menu.children?.some(child => child.path === path))
+const data = ref({})
 const updated = ref('')
 const stale = ref(false)
-const kpiIcons = ['Box', 'OfficeBuilding', 'SetUp', 'Operation', 'User', 'Share', 'Goods']
-const network = ref(null)
-const tasks = ref([])
-const taskDone = ref(0)
-const taskTotal = ref(0)
-const me = ref(null)
+const loading = ref(false)
+const utility = ref('')
 const lastResult = ref('')
-const todoCards = ref([])
-const roleCodes = ref([])
 
-const needsAction = c => ['warning', 'danger'].includes(c.level) && Number(c.count) > 0
-const actionableCount = computed(() => todoCards.value.filter(needsAction).length)
-
-function levelText(level) {
-  if (level === 'danger') return '需立即处理'
-  if (level === 'warning') return '待处理'
-  return '查看'
-}
-
-function go(path) {
-  if (path) router.push(path)
-}
-
-const kpis = ref([
-  { label: '产品', value: '—', sub: '主数据', color: '#162E58' },
-  { label: '工位', value: '—', sub: '含 AGV 装卸点', color: '#162E58' },
-  { label: '设备', value: '—', sub: '台账在册', color: '#0F9DA8' },
-  { label: '设备能力', value: '—', sub: '设备 × 工序', color: '#0F9DA8' },
-  { label: '员工技能', value: '—', sub: '人 × 工序', color: '#E17B2A' },
-  { label: '路网节点', value: '—', sub: '车间点位', color: '#E17B2A' },
-  { label: '物料', value: '—', sub: '在用物料种类', color: '#27AE60' }
+const paths = computed(() => new Set(userStore.menus.flatMap(menu =>
+  [menu.path, ...(menu.children || []).map(child => child.path)].filter(Boolean))))
+const canSee = path => paths.value.has(path)
+const links = entries => computed(() => entries.filter(item => canSee(item.path)))
+const quickLinks = links([
+  { path: '/equipment/oee', icon: 'Odometer', label: 'OEE 分析' },
+  { path: '/logistics/agv-map', icon: 'Van', label: 'AGV 地图' }
 ])
+const flow = links([
+  { path: '/order/sales', icon: 'Document', label: '销售订单' },
+  { path: '/order/mps', icon: 'Calendar', label: '生产计划' },
+  { path: '/planning/schedule', icon: 'Operation', label: '工单排产' },
+  { path: '/inventory/outbounds', icon: 'Box', label: '领料出库' },
+  { path: '/logistics/tasks', icon: 'Van', label: '物料搬运' },
+  { path: '/production/wip', icon: 'SetUp', label: '工序执行' },
+  { path: '/production/reports', icon: 'Tickets', label: '生产报工' },
+  { path: '/quality/inspections', icon: 'CircleCheck', label: '质量检验' },
+  { path: '/inventory/finished-in', icon: 'Goods', label: '成品入库' }
+])
+const kpis = [
+  { label: '产品', key: 'products', icon: 'Box', path: '/masterdata/products' },
+  { label: '物料', key: 'materials', icon: 'Goods', path: '/masterdata/materials' },
+  { label: '工位', key: 'workstations', icon: 'OfficeBuilding', path: '/masterdata/workshops' },
+  { label: '设备', key: 'equipments', icon: 'SetUp', path: '/equipment/list' },
+  { label: '设备能力', key: 'capabilities', icon: 'Operation', path: '/equipment/list' },
+  { label: '员工技能', key: 'skills', icon: 'User', path: '/planning/skills' }
+]
+const network = computed(() => data.value.network)
+const cards = computed(() => (data.value.todo?.cards || []).filter(c => canSee(c.path)))
+const needsAction = c => ['warning', 'danger'].includes(c.level) && Number(c.count) > 0
+const pending = computed(() => cards.value.filter(needsAction))
+const urgent = computed(() => pending.value.filter(c => c.level === 'danger').length)
+const other = computed(() => cards.value.filter(c => !needsAction(c)))
 
 async function load() {
+  if (loading.value) return
+  loading.value = true
   try {
-    const data = await request.get('/analytics/dashboard/')
-    const kpi = (data && data.kpi) || {}
-    const put = (i, v) => {
-      if (v !== null && v !== undefined) kpis.value[i].value = String(v)
-    }
-    put(0, kpi.products)
-    put(1, kpi.workstations)
-    put(2, kpi.equipments)
-    put(3, kpi.capabilities)
-    put(4, kpi.skills)
-    put(5, kpi.road_nodes)
-    put(6, kpi.materials)
-
-    network.value = (data && data.network) || null
-    tasks.value = (data && data.tasks) || []
-    taskDone.value = (data && data.task_done) || 0
-    taskTotal.value = (data && data.task_total) || 0
-    me.value = (data && data.me) || null
-
-    const todo = (data && data.todo) || {}
-    todoCards.value = todo.cards || []
-    roleCodes.value = todo.role_codes || []
+    data.value = await request.get('/analytics/dashboard/')
     updated.value = new Date().toLocaleTimeString('zh-CN', { hour12: false })
     stale.value = false
-  } catch (e) {
+  } catch {
     stale.value = true
-    console.error('[Dashboard] 加载聚合数据失败', e)
+  } finally {
+    loading.value = false
   }
 }
 
@@ -268,9 +214,9 @@ async function onDemoPaginated() {
 async function onDemoError() {
   try {
     await demoError()
-    lastResult.value = '未触发异常（不应出现）'
+    lastResult.value = '未触发异常'
   } catch (e) {
-    lastResult.value = '异常响应（已被 request.js 拦下并提示）\n' + JSON.stringify(
+    lastResult.value = '异常响应\n' + JSON.stringify(
       e && e.response ? e.response.data : { message: String(e) }, null, 2)
   }
 }
@@ -281,207 +227,61 @@ usePolling(load, 30000)
 onMounted(load)
 </script>
 
+
 <style scoped>
-.kpi-row {
+.workshop {
+  --ink: var(--paper, #213e5d);
+  --dim: var(--subtle, #596d83);
+  --rule: var(--edge, #d7e1ec);
+  --accent: var(--brass, #1f477e);
+  --green: var(--mint, #137670);
+  --surface: var(--well, #f4f7fa);
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 12px;
-  margin-bottom: 14px;
-}
-.kpi {
-  background: #fff;
-  border: 1px solid #eef1f5;
-  border-radius: 10px;
-  padding: 14px 10px;
-  text-align: center;
-}
-.kpi-num {
-  font-size: 26px;
-  font-weight: 700;
-  line-height: 1.2;
-}
-.kpi-label {
-  margin-top: 4px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: #162e58;
-}
-.kpi-sub {
-  margin-top: 2px;
-  font-size: 11px;
-  color: #9aa7b4;
-}
-.grid2 {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
   gap: 14px;
-  margin-bottom: 14px;
-}
-.card-title {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+  color: var(--ink);
   font-size: 14px;
-  font-weight: 700;
-  color: #162e58;
-  padding-bottom: 10px;
-  border-bottom: 1px solid #eef1f5;
-  margin-bottom: 10px;
+  grid-template-columns: minmax(0, 1fr);
 }
-.health .hrow {
+html.dark .workshop.sw-page > .sw-card { margin-top: 0; }
+.workshop a { color: inherit; text-decoration: none; }
+.workshop :is(.sw-card, .console-panel) { min-width: 0; }
+.workshop header, .workshop footer, .network-actions, h2 {
   display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.workshop header {
   justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  padding: 7px 0;
-  border-bottom: 1px dashed #f0f3f7;
-  font-size: 13px;
-}
-.health .hk {
-  color: #6b7280;
-  white-space: nowrap;
-}
-.health .hv {
-  color: #162e58;
-  font-weight: 600;
-  text-align: right;
-}
-.health .hv.strong {
-  color: #e17b2a;
-}
-.tasks .task {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 0;
-  border-bottom: 1px dashed #f0f3f7;
-  font-size: 13px;
-}
-.tno {
-  width: 18px;
-  color: #9aa7b4;
-  font-weight: 700;
-}
-.tname {
-  flex: 1;
-  color: #162e58;
-}
-.towner {
-  width: 28px;
-  color: #6b7280;
-}
-.me-card {
   margin-bottom: 14px;
 }
-.me-row {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  flex-wrap: wrap;
-  font-size: 13px;
-  color: #4a5a70;
-}
-.me-name {
-  font-weight: 600;
-  color: #162e58;
-}
-.me-item b {
-  color: #0f9da8;
-  font-size: 15px;
-  margin: 0 2px;
-}
-.me-hint {
-  font-size: 12px;
-  color: #9aa7b4;
-}
-.dim {
-  color: #9aa7b4;
-  font-size: 13px;
-}
-.small {
-  font-size: 11px;
-  font-weight: 400;
-}
-.result {
-  margin-top: 12px;
-  background: #0f172a;
-  color: #d7e3f4;
-  border-radius: 8px;
-  padding: 12px 14px;
-  font-size: 12px;
-  line-height: 1.6;
-  max-height: 200px;
-  overflow: auto;
-}
-/* ---------------- 我的待办（按角色） ---------------- */
-.todo-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-  gap: 12px;
-}
-.todo-card {
-  border: 1px solid #eef1f5;
-  border-left-width: 4px;
-  border-left-color: #c9d2dd;
-  border-radius: 8px;
-  padding: 12px 14px;
-  background: #fcfdfe;
+h2 { font-size: 15px; margin: 0; letter-spacing: .6px; }
+h2 .el-icon { color: var(--accent); font-size: 18px; }
+.workshop footer { justify-content: flex-end; }
+.workshop footer .el-button { font-size: 12px; color: var(--dim); }
+.workshop footer .el-button:hover { color: var(--accent); }
+.reload {
+  display: inline-flex;
+  border: 0;
+  padding: 5px;
+  margin-left: 4px;
+  background: none;
+  color: inherit;
+  font-size: 16px;
   cursor: pointer;
 }
-.todo-card:is(:hover,:focus-visible) {
-  box-shadow: 0 4px 14px rgba(22, 46, 88, 0.1);
-}
-.todo-card.lv-danger {
-  border-left-color: #b02a1e;
-  background: #fdf6f5;
-}
-.todo-card.lv-warning {
-  border-left-color: #c05a1e;
-  background: #fdf9f5;
-}
-.todo-card.lv-info {
-  border-left-color: #0b7b84;
-}
-.todo-label {
-  font-size: 12.5px;
-  color: #4a5a70;
-}
-.todo-count {
-  font-size: 26px;
-  font-weight: 700;
-  color: #162e58;
-  line-height: 1.25;
-  margin: 2px 0 4px;
-}
-.todo-card.lv-danger .todo-count {
-  color: #b02a1e;
-}
-.todo-card.lv-warning .todo-count {
-  color: #c05a1e;
-}
-.todo-foot {
-  display: flex;
-  justify-content: space-between;
-  font-size: 11px;
-  color: #9aa7b4;
-}
-.todo-go {
-  color: #0b7b84;
-}
-.todo-hint {
-  margin-top: 10px;
-}
+.reload:hover { color: var(--accent); }
+.reload:disabled { opacity: .4; }
 .console-panel {
   display: flex;
   position: relative;
   align-items: center;
   gap: clamp(20px, 4vw, 74px);
   padding: 20px 32px;
-  height: 160px;
+  height: 148px;
   overflow: hidden;
   border: 1px solid #896c44;
   border-radius: 6px;
-  margin-bottom: 14px;
+
   background:
     var(--screw) 9px 9px / 9px 9px no-repeat,
     var(--screw) 9px calc(100% - 9px) / 9px 9px no-repeat,
@@ -498,7 +298,7 @@ onMounted(load)
 .engraving i { display: inline-block; width: 25px; height: 1px; background: #b08a56; vertical-align: middle; }
 h1 { margin: 8px 0 10px; font-size: 32px; letter-spacing: 3px; color: #f9e9c9; }
 .console-status { display: flex; align-items: center; font-size: 12px; color: #c0cdc7; }
-.console-status span + span { border-left: 1px solid #586567; margin-left: 14px; padding-left: 14px; }
+.console-status span { border-left: 1px solid #586567; margin-left: 14px; padding-left: 14px; }
 .signal {
   display: inline-block;
   margin-right: 8px;
@@ -526,86 +326,172 @@ h1 { margin: 8px 0 10px; font-size: 32px; letter-spacing: 3px; color: #f9e9c9; }
 .console-links a:hover { border-color: var(--brass); color: #ffdcac; }
 .console-links .el-icon { font-size: 17px; }
 .console-links a span { margin-left: auto; }
-html.dark .kpi {
-  border: 1px solid var(--edge);
-  background: linear-gradient(155deg, #253336, #192528);
-  position: relative;
-  border-radius: 5px;
-  box-shadow: inset 0 1px #ffffff10, 0 3px 4px #0003;
+
+html[data-theme="classic"] .console-panel {
+  background: #fff;
+  box-shadow: none;
+  border-color: var(--rule);
+  height: auto;
+  justify-content: space-between;
 }
-html.dark .kpi::after {
+html[data-theme="classic"] h1 { font-size: 24px; margin-top: 0; color: var(--ink); }
+html[data-theme="classic"] .console-status { color: var(--dim); }
+html[data-theme="classic"] .signal.synced { background: var(--green); }
+html[data-theme="classic"] .console-links { display: flex; flex-wrap: wrap; }
+html[data-theme="classic"] .console-links a {
+  background: var(--surface);
+  border-color: var(--rule);
+  color: var(--accent);
+  box-shadow: none;
+}
+.todo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(170px,100%),1fr));
+  gap: 12px;
+}
+.summary-count, .empty { color: var(--dim); font-size: 13px; }
+.todo-card {
+  --light: var(--el-color-warning, #d87f24);
+  position: relative;
+  padding: 13px 18px;
+  background: linear-gradient(115deg, color-mix(in srgb, var(--light) 9%, var(--surface)), var(--surface));
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--light);
+  border-radius: 5px;
+}
+.todo-card.lv-danger { --light: var(--el-color-danger); }
+.todo-label { display: flex; align-items: center; font-size: 13px; gap: 8px; }
+.todo-label::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--light);
+  box-shadow: 0 0 7px color-mix(in srgb, var(--light) 50%, transparent);
+}
+.todo-count {
+  display: block;
+  font: bold 29px/1.1 Consolas, monospace;
+  margin-top: 8px;
+  color: var(--light);
+}
+.go { position: absolute; right: 16px; bottom: 12px; color: var(--dim); font-size: 20px; }
+.todo-card:is(:hover,:focus-visible) { border-color: var(--light); }
+.todo-card:hover .go { color: var(--light); }
+.flow-links {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 20px;
+  padding: 0 0 2px;
+}
+.flow-links a {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+  padding: 9px 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+}
+.flow-links a::after {
   content: '';
   position: absolute;
-  bottom: 0;
-  left: 25%;
-  width: 50%;
-  height: 4px;
-  background: repeating-linear-gradient(90deg, #72817d 0 1px, transparent 1px 6px);
+  top: 26px;
+  width: calc(100% - 22px);
+  left: calc(50% + 21px);
+  height: 2px;
+  background: var(--rule);
+  box-shadow: 0 2px var(--surface);
 }
-html.dark .kpi-num {
+.flow-links a:last-child::after { display: none; }
+.flow-links .el-icon {
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  font-size: 19px;
+  color: var(--green);
+  box-shadow: inset 0 0 0 3px var(--surface), inset 0 0 0 4px var(--rule);
+}
+.flow-index {
+  position: absolute;
+  top: -1px;
+  left: 4px;
+  font: 11px Consolas, monospace;
+  color: var(--dim);
+}
+.flow-links a:hover { color: var(--accent); background: var(--surface); border-color: var(--rule); }
+.flow-links a:hover .el-icon { color: var(--accent); border-color: var(--accent); }
+.boards { display: grid; grid-template-columns: 1.55fr 1fr; gap: 14px; }
+.kpi-row, .more-links { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 9px; }
+.kpi, .more-links a {
   display: flex;
-  justify-content: center;
   align-items: center;
-  gap: 10px;
-  font: 700 28px/1.2 Consolas, monospace;
-  color: var(--brass);
-}
-html.dark .kpi:nth-child(n+3):nth-child(-n+4) .kpi-num { color: var(--mint); }
-html.dark .kpi-num .el-icon { font-size: 20px; opacity: .87; }
-html.dark .card-title { color: #f5d5a6; border-color: var(--edge); }
-html.dark .card-title .el-icon { vertical-align: -3px; margin-right: 6px; color: var(--brass); font-size: 17px; }
-html.dark .workshop :is(.kpi-label,.tname,.hv,.me-name,.todo-label) { color: var(--paper); }
-html.dark .workshop :is(.kpi-sub,.dim,.hk,.towner,.me-row,.me-hint,.todo-foot) { color: var(--subtle); }
-html.dark .workshop :is(.kpi-sub,.small,.todo-foot) { font-size: 12px; }
-html.dark .workshop :is(.task,.hrow) { border-color: #36464a; }
-html.dark .health .hrow { padding: 15px 0; }
-html.dark .tasks .el-tag { min-width: 72px; }
-html.dark .tno { font-family: Consolas, monospace; color: #c6a36b; }
-html.dark .workshop :is(.todo-go,.me-item b) { color: var(--mint); }
-html.dark .todo-card {
-  --accent: var(--mint);
-  background: linear-gradient(115deg, color-mix(in srgb, var(--accent) 7%, #132023), #142024);
-  border-color: #415053;
-  border-left-color: var(--accent);
+  gap: 9px;
+  padding: 11px 13px;
   border-radius: 4px;
+  font-size: 13px;
+  border: 1px solid var(--rule);
+  background: var(--surface);
 }
-html.dark .todo-card.lv-warning { --accent: #f7b560; }
-html.dark .todo-card.lv-danger { --accent: #ff8069; }
-html.dark .todo-card .todo-count { color: var(--accent); font-family: Consolas, monospace; }
-html.dark .todo-card:is(:hover,:focus-visible) { border-color: var(--accent); box-shadow: 0 4px 14px #0005; }
-.me-card { margin-top: 14px; }
-.todo-go span { display: inline-block; }
+.kpi .el-icon { color: var(--green); font-size: 17px; }
+.kpi-num, .more-links b, dd {
+  font: 600 21px/1.2 Consolas, monospace;
+  color: var(--accent);
+  margin-left: auto;
+}
+.more-links b { color: var(--green); font-size: 18px; }
+.network-stats { display: grid; grid-template-columns: repeat(4,1fr); text-align: center; margin: 0; }
+.network-stats div + div { border-left: 1px solid var(--rule); }
+dt { color: var(--dim); font-size: 12px; }
+dd { margin: 6px 0 0; }
+.network-actions { gap: 22px; margin-top: 18px; justify-content: center; }
+.network-actions a { color: var(--green); font-size: 13px; }
+.network-actions a:hover { color: var(--accent); }
+.isolated { color: var(--el-color-danger); margin-top: 8px; }
+a.kpi:hover, .more-links a:hover { border-color: var(--green); }
+.task { display: grid; grid-template-columns: 1fr 75px 70px; padding: 10px 0; border-bottom: 1px solid var(--rule); }
+.result { overflow: auto; padding: 15px; background: var(--surface); max-height: 280px; }
 @media (prefers-reduced-motion: no-preference) {
-  html[data-motion="full"] .workshop :is(.todo-go span, .console-links span, .todo-card) {
-    transition: transform .18s, border-color .2s, box-shadow .2s;
-  }
-  html[data-motion="full"] .todo-card:is(:hover,:focus-visible) { transform: translateY(-3px); }
-  html[data-motion="full"] :is(.todo-card:is(:hover,:focus-visible) .todo-go, .console-links a:hover) span {
-    transform: translateX(4px);
-  }
+  html[data-motion="full"] .workshop :is(a,.go,.console-links span) { transition: transform .18s, border-color .18s, color .18s; }
+  html[data-motion="full"] .todo-card:hover { transform: translateY(-2px); }
+  html[data-motion="full"] .todo-card:hover .go,
+  html[data-motion="full"] .console-links a:hover span { transform: translateX(4px); }
 }
 @media (max-width: 1260px) {
-  .console-panel { height: 145px; gap: 22px; }
-  .workshop-gauge { right: -72px; }
+  .console-panel { gap: 20px; padding: 18px 25px; height: 132px; }
+  .workshop-gauge { right: -85px; }
+  .flow-links { gap: 8px; }
+  .flow-links a::after { width: calc(100% - 34px); }
+  .todo-grid { grid-template-columns: repeat(auto-fit, minmax(min(142px,100%),1fr)); }
+  .kpi { padding-inline: 9px; gap: 5px; }
 }
-@media (max-width: 1100px) {
+@media (max-width: 1110px) {
+  .boards { grid-template-columns: 1fr; }
+  .workshop-gauge { right: -90px; height: 90%; top: 5%; }
+}
+@media (max-width: 1060px) and (min-width: 941px), (max-width: 870px) {
+  .flow-links { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(115px,1fr)); }
+  .flow-links a { flex-direction: row; justify-content: center; gap: 6px; background: var(--surface); }
+  .flow-links a::after, .flow-index { display: none; }
   .workshop-gauge { display: none; }
   .console-panel { justify-content: space-between; }
 }
-@media (max-width: 790px) {
-  .console-panel { height: auto; align-items: flex-start; flex-direction: column; }
+@media (max-width: 650px) {
+  .workshop { padding: 10px; gap: 10px; }
+  .console-panel { flex-direction: column; align-items: flex-start; height: auto; gap: 10px; }
   .console-links { display: flex; flex-wrap: wrap; }
+  .console-links a { padding: 7px 9px; gap: 5px; }
   .console-status { flex-wrap: wrap; }
-}
-@media (max-width: 1200px) {
-  .kpi-row {
-    grid-template-columns: repeat(4, 1fr);
-  }
-  .grid2 {
-    grid-template-columns: 1fr;
-  }
-}
-@media (max-width: 750px) {
-  .kpi-row { grid-template-columns: repeat(2, 1fr); }
+  .kpi-row, .more-links { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .todo-card { padding: 10px; }
+  h1 { font-size: 23px; }
+  .kpi .el-icon { display: none; }
+  .todo-grid, .flow-links { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .todo-grid > :last-child:nth-child(odd), .flow-links > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
 </style>

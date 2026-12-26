@@ -10,6 +10,7 @@
 from decimal import Decimal
 
 from django.db import transaction
+from django.db.models.functions import Length
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -19,9 +20,17 @@ from apps.production.models import Anomaly, TraceRecord, WorkReport
 
 
 def _gen_code(prefix, model):
-    today = timezone.localdate().strftime('%Y%m%d')
-    last_id = model.objects.filter(code__startswith=f'{prefix}{today}').count() + 1
-    return f'{prefix}{today}{last_id:04d}'
+    """按当日最大流水号递增，避免删除早期记录后重复编号。"""
+    stem = prefix + timezone.localdate().strftime('%Y%m%d')
+    last = (model.objects.filter(code__regex=rf'^{stem}[0-9]+$')
+            .order_by(Length('code').desc(), '-code')
+            .values_list('code', flat=True).first())
+    sequence = int(last[len(stem):]) + 1 if last else 1
+    return f'{stem}{sequence:04d}'
+
+
+def gen_anomaly_code():
+    return _gen_code('YC', Anomaly)
 
 
 def write_traceability(batch=None, direction='forward', ref_doc='',

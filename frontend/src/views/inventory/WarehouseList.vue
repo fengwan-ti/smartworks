@@ -1,11 +1,11 @@
 <template>
   <div class="sw-page">
     <div class="sw-card">
-      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch" @reset="onReset">
+      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch">
         <el-button type="primary" @click="openCreate">新增仓库</el-button>
       </SearchForm>
 
-      <BaseTable :columns="columns" :rows="rows" :total="total" @change="onPageChange">
+      <BaseTable :columns="columns" :rows="rows" :total="total" :page="page" :page-size="pageSize" @change="onPageChange">
         <template #type="{ row }">
           <el-tag size="small" :type="{ raw: 'warning', finished: 'success', wip: 'info' }[row.type] || 'info'">
             {{ row.type_display || row.type }}
@@ -120,9 +120,6 @@ function onSearch(params) {
   query.value = params
   page.value = 1
   load()
-}
-function onReset() {
-  query.value = {}
 }
 function onPageChange({ page: p, pageSize: s }) {
   page.value = p

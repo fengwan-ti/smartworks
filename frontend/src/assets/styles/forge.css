@@ -1,4 +1,4 @@
-/* 机械主题。外框和菜单贯穿系统，暗色面板仅在适配了内容的页面启用。 */
+/* 全站共用的铁灰底、铜色控件与状态灯，包括挂载在 body 上的浮层。 */
 html[data-theme="forge"] {
   --brass: #efb761;
   --mint: #52c9b0;
@@ -7,8 +7,9 @@ html[data-theme="forge"] {
   --paper: #eee7d5;
   --subtle: #a7bbb8;
   --screw: radial-gradient(circle, #ecce92 0, #9d7041 30%, #332619 44%, #090e0f 55%, #526061 66%, transparent 74%);
-  --sw-page-bg: #e6e6df;
-  --sw-primary: #26484c;
+  --well: #121e22;
+  --fine-grid: #709c9c0e;
+  --rail: linear-gradient(#344348, #212e32);
 }
 html.dark[data-theme="forge"] {
   --sw-page-bg: #10171a;
@@ -47,6 +48,14 @@ html.dark[data-theme="forge"] {
   --el-border-color-light: var(--edge);
   --el-border-color-lighter: #354549;
   --el-mask-color-extra-light: #111c1fc9;
+  --el-mask-color: #05090cb8;
+  --el-fill-color-dark: #35464b;
+  --el-fill-color-darker: #405155;
+  --el-border-color-extra-light: #334246;
+  --el-disabled-text-color: #96a8a8;
+  --el-disabled-bg-color: #223034;
+  --el-text-color-disabled: #93a5a6;
+  scrollbar-color: #526467 var(--well);
   color: var(--paper);
 }
 html[data-theme="forge"] .layout-aside {
@@ -126,13 +135,13 @@ html[data-theme="forge"] .motion-pref .el-switch {
   --el-switch-on-color: #278772;
   --el-switch-off-color: #586365;
 }
-html.dark .layout-main {
+html.dark .layout-main, html.dark .nf-wrap {
   background-color: var(--sw-page-bg);
   background-image: linear-gradient(#95c2b908 1px, transparent 1px),
                     linear-gradient(90deg,#95c2b908 1px, transparent 1px);
   background-size: 24px 24px;
 }
-html.dark .layout-main :is(.sw-card, .sw-metric, .sw-toolbar--card) {
+html.dark :is(.sw-card, .sw-metric, .sw-toolbar--card, .el-card) {
   background: var(--screw) calc(100% - 6px) 6px / 6px 6px no-repeat,
               linear-gradient(125deg, #202e32, #192428 90%);
   box-shadow: inset 0 1px #ffffff0d, 0 3px 8px #0003;
@@ -171,9 +180,17 @@ html.dark .el-table {
   --el-table-header-bg-color: #122023;
   --el-table-header-text-color: #d6c5a3;
   --el-table-row-hover-bg-color: #2c4042;
+  --el-table-current-row-bg-color: #3a352a;
+  --el-table-border-color: #38494c;
+  --el-table-bg-color: var(--steel);
+  --el-table-tr-bg-color: #1b282c;
+  --el-table-expanded-cell-bg-color: var(--well);
 }
 html.dark .el-button--primary:not(.is-link,.is-text,.is-plain),
 html.dark .el-button--success:not(.is-link,.is-text,.is-plain),
+html.dark .el-button--warning:not(.is-link,.is-text,.is-plain),
+html.dark .el-button--danger:not(.is-link,.is-text,.is-plain),
+html.dark .el-button--info:not(.is-link,.is-text,.is-plain),
 html.dark .el-radio-button.is-active .el-radio-button__inner {
   color: #281d10;
   font-weight: 600;
@@ -187,26 +204,75 @@ html.dark .el-button--primary:not(.is-link,.is-text,.is-plain,.is-disabled):hove
 html.dark .el-radio-button { --el-radio-button-checked-text-color: #281d10; }
 html.dark .el-input__wrapper, html.dark .el-select__wrapper { background-color: #121e22; }
 
-/* 原来使用浅底绘图的业务模块采用米白面板，保留原图表、告警和单元格的语义色。 */
-html[data-theme="forge"]:not(.dark) .layout-main {
-  background-color: #d9dad2;
-  background-image: linear-gradient(#4c4d4510 1px, transparent 1px),
-                    linear-gradient(90deg, #4c4d4510 1px, transparent 1px);
-  background-size: 24px 24px;
-  --el-color-primary: #21655e;
-  --el-color-primary-light-3: #438378;
-  --el-color-primary-light-5: #70a198;
-  --el-color-primary-light-7: #bddad2;
-  --el-color-primary-light-8: #cee1dd;
-  --el-color-primary-light-9: #e4f1ed;
+html.dark :is(.el-dialog,.el-drawer,.el-message-box,.el-popper.is-light,.el-select__popper) {
+  color: var(--paper);
+  background-color: #1d2a2e;
+  border: 1px solid #526165;
+  box-shadow: 0 16px 46px #0006, inset 0 1px #ffffff0d;
 }
-html[data-theme="forge"]:not(.dark) .layout-main :is(.sw-card,.sw-metric,.sw-toolbar--card) {
-  background: var(--screw) calc(100% - 6px) 6px / 6px 6px no-repeat, #fffef9;
-  box-shadow: inset 0 0 0 1px #b6ae97, 0 2px 5px #2c2a231a;
+html.dark :is(.el-dialog,.el-message-box) {
+  border-top: 2px solid #ac834d;
+  border-radius: var(--sw-radius);
+  max-width: calc(100vw - 24px);
 }
-html[data-theme="forge"]:not(.dark) .layout-main .el-table {
-  --el-table-header-bg-color: #eae9df;
-  --el-table-header-text-color: #3b4948;
+html.dark :is(.el-dialog__title,.el-drawer__title,.el-message-box__title) {
+  color: #f5d5a6;
+  font-weight: 600;
+}
+html.dark .el-dialog__body { color: var(--el-text-color-regular); }
+html.dark .el-card { --el-card-bg-color: var(--steel); --el-card-border-color: var(--edge); }
+html.dark .el-card__header {
+  background: var(--rail);
+  border-bottom: 1px solid #415053;
+  color: var(--paper);
+}
+html.dark .el-table th.el-table__cell { font-weight: 600; }
+html.dark .el-table .el-table__cell .el-button + .el-button { margin-left: 9px; }
+html.dark .el-table .el-table__cell .el-button.is-link { padding-inline: 1px; }
+html.dark .el-table__empty-text { color: var(--subtle); }
+html.dark .el-tabs--border-card {
+  background-color: var(--steel);
+  border-color: var(--edge);
+}
+html.dark .el-tabs--border-card > .el-tabs__header { background: var(--well); }
+html.dark .el-tabs--border-card > .el-tabs__header .el-tabs__item.is-active { background: var(--steel); }
+html.dark .el-tabs__item:not(.is-disabled):not(.is-active):not(:hover) { color: #b7c8c6; }
+html.dark .el-pagination { flex-wrap: wrap; row-gap: 8px; }
+html.dark :is(.el-radio-button,.el-date-table,.el-checkbox,.el-radio,.el-pagination) {
+  --el-checkbox-checked-icon-color: #191e1f;
+  --el-radio-input-bg-color: var(--well);
+}
+html.dark .el-date-table td.current:not(.disabled) .el-date-table-cell__text,
+html.dark .el-pagination.is-background .el-pager li.is-active,
+html.dark .el-checkbox-button.is-checked .el-checkbox-button__inner {
+  color: #241a0c;
+}
+html.dark .el-date-table td.in-range .el-date-table-cell { background: #493e2a; }
+html.dark .el-descriptions { --el-descriptions-table-border: 1px solid var(--edge); }
+html.dark .el-descriptions__label.el-descriptions__cell.is-bordered-label {
+  color: var(--subtle);
+  background: var(--well);
+}
+html.dark .el-loading-mask { background: #101a1dcc; }
+html.dark .el-empty {
+  --el-empty-fill-color-0: #94a4a2;
+  --el-empty-fill-color-1: #607373;
+  --el-empty-fill-color-2: #516366;
+  --el-empty-fill-color-3: #495d60;
+  --el-empty-fill-color-4: #435459;
+  --el-empty-fill-color-5: #3c4e50;
+  --el-empty-fill-color-6: #344447;
+  --el-empty-fill-color-7: #304043;
+  --el-empty-fill-color-8: #283639;
+  --el-empty-fill-color-9: #1f2c31;
+}
+html.dark .el-empty__description p { color: var(--subtle); }
+html.dark .sw-toolbar { align-items: center; }
+html.dark .sw-toolbar > .el-button + .el-button { margin-left: 0; }
+html.dark .sw-toolbar > strong:first-child { color: #f1d8b1; }
+html.dark :is(a, button, [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
 }
 
 /* 图鉴 05、106、107。短促反馈与交错入场只在挂载时发生。 */

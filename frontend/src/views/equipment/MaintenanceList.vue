@@ -25,21 +25,15 @@
     </div>
 
     <div class="sw-card">
-      <div class="sw-toolbar">
-        <el-button :loading="loading" @click="load">刷新</el-button>
-        <span class="sw-sub" style="margin-left: auto; align-self: center">
-          状态只能通过 派工 → 开始 → 完工 三个动作推进，不能直接改
-        </span>
-      </div>
-
       <SearchForm
         :fields="searchFields"
         :loading="loading"
         @search="onSearch"
-        @reset="onReset"
-      />
+      >
+        <el-button :loading="loading" @click="refreshAll">刷新</el-button>
+      </SearchForm>
 
-      <BaseTable :columns="columns" :rows="rows" :total="total" @change="onPageChange">
+      <BaseTable :columns="columns" :rows="rows" :total="total" :page="page" :page-size="pageSize" @change="onPageChange">
         <template #priority="{ row }">
           <el-tag :type="priorityTag(row.priority)" size="small" effect="plain">
             P{{ row.priority }}
@@ -90,29 +84,21 @@
     </div>
 
     <el-dialog v-model="finishVisible" title="完工登记" width="560px">
-      <el-alert
-        type="info"
-        :closable="false"
-        show-icon
-        style="margin-bottom: 12px"
-        title="停机时长由现场填写，不用开始/结束时间相减"
-        description="中间等备件、等班次的时间不属于维修时间，相减会把 MTTR 算大。"
-      />
       <el-form ref="finishRef" :model="finishForm" :rules="finishRules" label-width="90px">
-        <el-form-item label="停机时长" prop="downtime_minutes">
+        <el-form-item label="实际停机" prop="downtime_minutes">
           <el-input-number v-model="finishForm.downtime_minutes" :min="0" :step="10" />
           <span class="sw-sub" style="margin-left: 8px">分钟</span>
         </el-form-item>
         <el-form-item label="原因分析">
           <el-input v-model="finishForm.cause" type="textarea" :rows="2"
-                    placeholder="如：主轴轴承磨损" />
+                    placeholder="故障原因" />
         </el-form-item>
         <el-form-item label="处理措施">
           <el-input v-model="finishForm.action" type="textarea" :rows="2"
-                    placeholder="如：更换 6205 轴承、复测振动 3.2 mm/s" />
+                    placeholder="处理及复测结果" />
         </el-form-item>
         <el-form-item label="更换备件">
-          <el-input v-model="finishForm.spare_parts" placeholder="如：6205 轴承 ×2" />
+          <el-input v-model="finishForm.spare_parts" placeholder="备件型号及数量" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -280,11 +266,6 @@ function onSearch(params) {
   load()
 }
 
-function onReset() {
-  query.value = {}
-  page.value = 1
-  load()
-}
 
 function onPageChange({ page: p, pageSize: s }) {
   page.value = p
@@ -308,7 +289,7 @@ async function onAssign(row) {
 
 async function onStart(row) {
   const confirmed = await ElMessageBox.confirm(
-    `确认开始维修 ${row.code}（${row.equipment_code}）？开始时间会被记下来。`,
+    `确认开始维修 ${row.code}（${row.equipment_code}）？`,
     '开始维修',
     { confirmButtonText: '开始', cancelButtonText: '取消' }
   ).catch(() => false)

@@ -4,8 +4,8 @@
     <div class="sw-metrics">
       <div class="sw-metric">
         <div class="sw-metric__label">设备总数</div>
-        <div class="sw-metric__value">{{ total }}<span class="sw-metric__unit">台</span></div>
-        <div class="sw-metric__foot">{{ activeCount }} 台在用 · {{ total - activeCount }} 台停用</div>
+        <div class="sw-metric__value">{{ allRows.length }}<span class="sw-metric__unit">台</span></div>
+        <div class="sw-metric__foot">在用 {{ activeCount }} · 停用 {{ allRows.length - activeCount }}</div>
       </div>
       <div class="sw-metric">
         <div class="sw-metric__label">正常</div>
@@ -14,29 +14,20 @@
       <div class="sw-metric" :class="{ 'sw-metric--warn': statusCount.wearing > 0 }">
         <div class="sw-metric__label">磨损</div>
         <div class="sw-metric__value">{{ statusCount.wearing || 0 }}<span class="sw-metric__unit">台</span></div>
-        <div class="sw-metric__foot">还能干活，排产优先级要往后排</div>
       </div>
       <div class="sw-metric" :class="{ 'sw-metric--danger': statusCount.abnormal > 0 }">
         <div class="sw-metric__label">异常</div>
         <div class="sw-metric__value">{{ statusCount.abnormal || 0 }}<span class="sw-metric__unit">台</span></div>
-        <div class="sw-metric__foot">不参与排产，需先修</div>
       </div>
     </div>
 
     <div class="sw-card">
-      <div class="sw-toolbar">
-        <span style="font-weight: 600">设备台账</span>
-        <el-button :loading="loading" style="margin-left: auto" @click="load">刷新</el-button>
-        <span class="sw-sub" style="align-self: center">
-          状态由运行监测/维修流程改，这里不能直接编辑
-        </span>
-      </div>
-
-      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch" @reset="onReset">
-        <el-button @click="openEdit()">新增设备</el-button>
+      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch">
+        <el-button :loading="loading" @click="refreshAll">刷新</el-button>
+        <el-button type="primary" @click="openEdit()">新增设备</el-button>
       </SearchForm>
 
-      <BaseTable :columns="columns" :rows="rows" :total="total" @change="onPageChange">
+      <BaseTable :columns="columns" :rows="rows" :total="total" :page="page" :page-size="pageSize" @change="onPageChange">
         <template #status="{ row }">
           <el-tag :type="statusTag(row.status)" size="small" effect="light">
             {{ row.status_label }}
@@ -44,7 +35,7 @@
         </template>
         <template #name="{ row }">
           <div>{{ row.name }}</div>
-          <div class="sw-sub">{{ row.model || '未填型号' }}</div>
+          <div class="sw-sub">{{ row.model || '—' }}</div>
         </template>
         <template #workshop="{ row }">
           <div>{{ row.workshop_name || '—' }}</div>
@@ -89,7 +80,7 @@
           <el-descriptions-item label="投用日期">{{ current.install_date || '—' }}</el-descriptions-item>
         </el-descriptions>
 
-        <el-table :data="current.capabilities || []" border size="small" empty-text="该设备还没有登记能力">
+        <el-table :data="current.capabilities || []" border size="small" empty-text="暂无设备能力">
           <el-table-column prop="step_type_label" label="工序" width="100" />
           <el-table-column prop="precision_level_label" label="精度" width="90" />
           <el-table-column prop="capacity_per_hour" label="产能(件/h)" width="110" />
@@ -102,10 +93,6 @@
             </template>
           </el-table-column>
         </el-table>
-        <p class="sw-sub" style="margin-top: 10px">
-          换型时间在这里叫 setup_minutes，排产接口出口叫 changeover_minutes，
-          同一个数、不是两列。
-        </p>
       </template>
     </el-drawer>
 
@@ -129,14 +116,12 @@
         </el-form-item>
         <el-form-item label="状态">
           <el-tag :type="statusTag(form.status)" size="small">{{ statusLabel(form.status) }}</el-tag>
-          <span class="sw-sub" style="margin-left: 8px">状态不在这里改</span>
         </el-form-item>
         <el-form-item label="在用">
           <el-switch v-model="form.is_active" />
         </el-form-item>
         <el-form-item label="不计 OEE">
           <el-switch v-model="form.oee_excluded" />
-          <span class="sw-sub" style="margin-left: 8px">纯手工工位（如去毛刺台）勾上</span>
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="form.remark" type="textarea" :rows="2" />
@@ -255,11 +240,23 @@ async function load() {
 /** 顶部指标按全量算，不受当前筛选影响（筛选后指标跟着跳会让人以为总数变了） */
 async function loadMetrics() {
   try {
-    const data = await fetchEquipments({ page: 1, page_size: 200 })
-    allRows.value = (data && data.results) || []
+    const full = []
+    let page = 1
+    let data
+    do {
+      data = await fetchEquipments({ page: page++, page_size: 200 })
+      const batch = data?.results || []
+      if (!batch.length) break
+      full.push(...batch)
+    } while (full.length < data.count)
+    allRows.value = full
   } catch (e) {
     console.warn('[EquipmentList] 指标加载失败', e)
   }
+}
+
+function refreshAll() {
+  return Promise.all([load(), loadMetrics()])
 }
 
 function onSearch(params) {
@@ -268,11 +265,6 @@ function onSearch(params) {
   load()
 }
 
-function onReset() {
-  query.value = {}
-  page.value = 1
-  load()
-}
 
 function onPageChange({ page: p, pageSize: s }) {
   page.value = p
@@ -319,7 +311,7 @@ async function onSave() {
     }
     ElMessage.success(form.id ? '已保存' : '已新增')
     editVisible.value = false
-    await Promise.all([load(), loadMetrics()])
+    await refreshAll()
   } catch (e) {
     // request 拦截器已提示
   } finally {
@@ -336,6 +328,6 @@ onMounted(async () => {
   } catch (e) {
     console.warn('[EquipmentList] 工序字典加载失败', e)
   }
-  await Promise.all([load(), loadMetrics()])
+  await refreshAll()
 })
 </script>

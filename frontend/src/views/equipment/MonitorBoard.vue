@@ -18,7 +18,6 @@
         <div class="sw-metric__value">
           {{ summary.maintenance_open || 0 }} / {{ summary.inspection_due || 0 }}
         </div>
-        <div class="sw-metric__foot">点检到期按 next_due_at 判断</div>
       </div>
     </div>
 
@@ -64,9 +63,6 @@
             </template>
           </el-table-column>
         </el-table>
-        <div class="sw-sub" style="margin-top: 8px">
-          标了「不计 OEE」的设备（8# 去毛刺台）在 OEE 页会被跳过，这里照常看读数
-        </div>
       </div>
 
       <!-- 右：四通道曲线。四个量纲不同，各自一根 y 轴，别硬塞进一张图 -->
@@ -76,18 +72,18 @@
             {{ currentName }} · 四通道曲线
           </strong>
           <el-button size="small" :loading="simulating" @click="onSimulate">
-            模拟一段数据
+            生成模拟读数
           </el-button>
           <el-button size="small" :loading="seriesLoading" @click="loadSeries">刷新曲线</el-button>
         </div>
 
-        <el-empty v-if="!selected" description="点左边任意一台设备看曲线" />
+        <el-empty v-if="!selected" description="未选择设备" />
         <div v-else class="sw-charts">
           <div v-for="c in channels" :key="c.value" class="sw-chart">
             <div class="sw-chart__title">{{ c.label }}</div>
             <div :ref="(el) => setChartRef(c.value, el)" class="sw-chart__body" />
             <div v-if="!series[c.value]?.points?.length" class="sw-chart__empty">
-              这段没有读数，点「模拟一段数据」造几条
+              暂无读数
             </div>
           </div>
         </div>
@@ -210,7 +206,13 @@ function renderChart(channel, payload, label) {
       animationDuration: 480,
       color: [forgeTheme.value ? tints[channel] || '#52c9b0' : '#5470c6'],
       grid: { left: 52, right: 16, top: 16, bottom: 28 },
-      tooltip: { trigger: 'axis' },
+      tooltip: {
+        trigger: 'axis',
+        ...(forgeTheme.value ? {
+          backgroundColor: '#10171a', borderColor: '#415053',
+          textStyle: { color: '#eee7d5' }
+        } : {})
+      },
       xAxis: {
         type: 'category',
         data: points.map((p) => String(p.t).slice(11, 16)),
@@ -300,7 +302,7 @@ onBeforeUnmount(() => {
 
 .sw-charts {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
   gap: 8px;
 }
 
@@ -343,4 +345,5 @@ html.dark .sw-chart {
 }
 html.dark .sw-chart__title { color: var(--paper); }
 html.dark .sw-danger { color: var(--el-color-danger); }
+.sw-grid :deep(.el-table__row) { cursor: pointer; }
 </style>

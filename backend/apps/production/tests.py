@@ -126,12 +126,46 @@ class AnomalyTests(APITestCase):
         self.user = get_user_model().objects.create_user('c_test', password='x')
         self.client = auth_client(self.user)
 
+    def test_daily_codes_after_earlier_deletion(self):
+        prefix = timezone.localdate().strftime('YC%Y%m%d')
+        url = '/api/v1/production/anomalies/'
+
+        def report():
+            resp = self.client.post(url, {'name': '主轴异响'}, format='json')
+            self.assertEqual(resp.status_code, 201, resp.content)
+            return resp.json()['data']
+
+        first, second = report(), report()
+        self.assertEqual(first['code'], prefix + '0001')
+        self.assertEqual(second['code'], prefix + '0002')
+        self.assertEqual(self.client.delete(f"{url}{first['id']}/").status_code, 204)
+        third = report()
+        self.assertEqual(third['code'], prefix + '0003')
+        self.assertEqual(Anomaly.objects.get(pk=third['id']).code, third['code'])
+
+    def test_reporter_and_code_are_server_assigned(self):
+        other = get_user_model().objects.create_user('other')
+        url = '/api/v1/production/anomalies/'
+        fields = {'code': 'manual', 'reported_by': other.id}
+        resp = self.client.post(url, {'name': '缺料', **fields}, format='json')
+        self.assertEqual(resp.status_code, 201, resp.content)
+        data = resp.json()['data']
+        self.assertNotEqual(data['code'], fields['code'])
+        self.assertEqual(data['reported_by'], self.user.id)
+        self.assertEqual(data['reported_by_name'], self.user.username)
+        resp = self.client.patch(f"{url}{data['id']}/", fields, format='json')
+        self.assertEqual(resp.status_code, 200, resp.content)
+        anomaly = Anomaly.objects.get(pk=data['id'])
+        self.assertEqual(anomaly.code, data['code'])
+        self.assertEqual(anomaly.reported_by, self.user)
+
     def test_create_and_close(self):
         resp = self.client.post('/api/v1/production/anomalies/', {
             'name': '主轴异响', 'anomaly_type': 'equipment',
             'description': '3号加工中心主轴异响',
         }, format='json')
         self.assertEqual(resp.status_code, 201)
+        self.assertEqual(resp.json()['data']['reported_by'], self.user.id)
         anomaly_id = resp.json()['data']['id']
         resp = self.client.post(f'/api/v1/production/anomalies/{anomaly_id}/close/',
                                 {'handle_note': '已换轴承'}, format='json')

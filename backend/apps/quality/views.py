@@ -92,6 +92,9 @@ class InspectionViewSet(BaseQcViewSet):
     filterset_class = InspectionFilterSet
     search_fields = ('code', 'name', 'concession_reason')
 
+    def perform_create(self, serializer):
+        serializer.save(code=services.gen_inspection_code())
+
     @action(detail=True, methods=['post'])
     def submit(self, request, pk=None):
         """契约 99：提交判定。result: passed / failed / concession。"""

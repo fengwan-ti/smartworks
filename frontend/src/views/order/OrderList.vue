@@ -1,29 +1,20 @@
 <template>
-  <div class="o-page">
+  <div class="sw-page">
     <el-card shadow="never">
-      <template #header>
-        <div class="head">
-          <div>
-            <div class="title">销售订单</div>
-            <div class="sub">订单状态：草稿 → 已确认 → 已排产 → 生产中 → 已发货 → 关闭（异常可取消）</div>
-          </div>
-          <div class="actions">
-            <el-button type="primary" @click="openCreate">新增订单</el-button>
-            <el-button @click="load">刷新</el-button>
-          </div>
-        </div>
-      </template>
-
       <div class="toolbar">
-        <el-input v-model="query.search" placeholder="订单号 / 客户" clearable style="width: 200px" @keyup.enter="load" />
+        <el-input v-model="query.search" placeholder="订单号 / 客户" clearable style="width: 200px" @keyup.enter="search" />
         <el-select v-model="query.status" placeholder="状态" clearable style="width: 140px">
           <el-option v-for="s in STATUS" :key="s.value" :label="s.label" :value="s.value" />
         </el-select>
         <el-select v-model="query.customer" placeholder="客户" clearable filterable style="width: 170px">
           <el-option v-for="c in customers" :key="c.id" :label="c.name" :value="c.id" />
         </el-select>
-        <el-button type="primary" @click="load">查询</el-button>
+        <el-button type="primary" @click="search">查询</el-button>
         <el-button @click="resetQuery">重置</el-button>
+        <div class="actions">
+          <el-button @click="load">刷新</el-button>
+          <el-button type="primary" @click="openCreate">新增订单</el-button>
+        </div>
       </div>
 
       <el-table v-loading="loading" :data="rows" border stripe>
@@ -41,7 +32,7 @@
           </template>
         </el-table-column>
         <el-table-column prop="code" label="订单号" width="150" />
-        <el-table-column prop="customer_name" label="客户" width="130" />
+        <el-table-column prop="customer_name" label="客户" min-width="135" />
         <el-table-column prop="order_date" label="下单日期" width="110" />
         <el-table-column prop="due_date" label="交期" width="110" />
         <el-table-column prop="priority" label="优先级" width="80" align="center" />
@@ -50,11 +41,11 @@
             <el-tag size="small" :type="statusType(row.status)">{{ statusLabel(row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="210" fixed="right">
+        <el-table-column label="操作" width="176" fixed="right">
           <template #default="{ row }">
-            <el-button v-if="row.status === 'draft'" link type="success" @click="onConfirm(row)">确认</el-button>
-            <el-button v-if="row.status !== 'cancelled' && row.status !== 'closed'" link type="warning" @click="onCancel(row)">取消</el-button>
             <el-button link type="primary" @click="showDetail(row)">明细</el-button>
+            <el-button v-if="row.status === 'draft'" link type="success" @click="onConfirm(row)">确认</el-button>
+            <el-button v-if="['draft','confirmed','scheduled'].includes(row.status)" link type="danger" @click="onCancel(row)">取消</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -71,7 +62,7 @@
       />
     </el-card>
 
-    <el-dialog v-model="createVisible" title="新增销售订单" width="760px" destroy-on-close>
+    <el-dialog v-model="createVisible" title="新增销售订单" width="min(760px, 94vw)" destroy-on-close>
       <el-form ref="formRef" :model="form" :rules="rules" label-width="100px">
         <el-form-item label="客户">
           <el-select v-model="form.customer" placeholder="请选择客户" filterable clearable style="width: 100%">
@@ -86,7 +77,7 @@
         </el-form-item>
         <el-form-item label="优先级">
           <el-input-number v-model="form.priority" :min="1" :max="9" />
-          <span class="tip">1 最高</span>
+          <span class="tip">1 高 · 9 低</span>
         </el-form-item>
         <el-form-item label="订单明细" required>
           <div class="items-box">
@@ -94,7 +85,7 @@
               <el-select v-model="it.product" placeholder="产品" filterable style="width: 260px">
                 <el-option v-for="p in products" :key="p.id" :label="`${p.code} ${p.name}`" :value="p.id" />
               </el-select>
-              <el-input-number v-model="it.qty" :min="0.001" :precision="0" :step="1" style="width: 140px" />
+              <el-input-number v-model="it.qty" :min="0.001" :precision="3" :step="1" aria-label="数量" style="width: 140px" />
               <el-button link type="danger" @click="form.items.splice(i, 1)">删除</el-button>
             </div>
             <el-button size="small" @click="form.items.push({ product: null, qty: 10 })">+ 添加明细</el-button>
@@ -173,6 +164,7 @@ async function load() {
     total.value = data.count || 0
   } finally { loading.value = false }
 }
+function search() { query.page = 1; load() }
 function resetQuery() { query.search = ''; query.status = ''; query.customer = ''; query.page = 1; load() }
 
 function openCreate() {
@@ -182,8 +174,11 @@ function openCreate() {
 }
 async function submitCreate() {
   await formRef.value.validate()
-  const items = form.items.filter((i) => i.product && i.qty > 0)
+  const items = form.items
+  if (form.due_date < form.order_date) { ElMessage.warning('交期不能早于下单日期'); return }
   if (!items.length) { ElMessage.warning('至少一条订单明细'); return }
+  if (items.some(i => !i.product || !(i.qty > 0))) { ElMessage.warning('请补全产品与数量'); return }
+  if (new Set(items.map(i => i.product)).size < items.length) { ElMessage.warning('订单产品重复'); return }
   saving.value = true
   try {
     await createOrder({ ...form, items })
@@ -194,13 +189,13 @@ async function submitCreate() {
 }
 
 async function onConfirm(row) {
-  await ElMessageBox.confirm(`确认订单 ${row.code}？确认后才能转 MPS。`, '确认', { type: 'warning' })
+  await ElMessageBox.confirm(`确认订单 ${row.code}？`, '确认', { type: 'warning' })
   await confirmOrder(row.id)
   ElMessage.success('已确认')
   await load()
 }
 async function onCancel(row) {
-  const { value } = await ElMessageBox.prompt('取消订单必须填写原因：', '取消订单', { inputPattern: /\S+/, inputErrorMessage: '原因不能为空' })
+  const { value } = await ElMessageBox.prompt('取消原因', '取消订单', { inputPattern: /\S+/, inputErrorMessage: '原因不能为空' })
   await cancelOrder(row.id, { reason: value })
   ElMessage.success('已取消')
   await load()
@@ -214,16 +209,13 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.o-page { padding: 14px; }
-.head { display: flex; justify-content: space-between; align-items: flex-start; }
-.title { font-size: 16px; font-weight: 600; color: var(--sw-primary); }
-.sub { font-size: 12px; color: #8a8f99; margin-top: 4px; }
-.actions { display: flex; gap: 8px; }
-.toolbar { display: flex; gap: 8px; margin-bottom: 12px; }
+.toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+.actions { display: flex; margin-left: auto; }
+.toolbar > .el-button + .el-button { margin-left: 0; }
 .pager { margin-top: 12px; justify-content: flex-end; }
-.expand { padding: 8px 20px; background: #fafafa; }
+.expand { padding: 8px 20px; background: var(--el-fill-color-light); }
 .items-box { width: 100%; }
 .item-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
-.tip { margin-left: 8px; font-size: 12px; color: #8a8f99; }
+.tip { margin-left: 8px; font-size: 12px; color: var(--el-text-color-secondary); }
 .detail-head { margin-bottom: 10px; display: flex; gap: 8px; align-items: center; }
 </style>

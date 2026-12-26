@@ -1,13 +1,13 @@
 <template>
   <div class="sw-page">
     <div class="sw-card">
-      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch" @reset="onReset">
+      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch">
         <el-button type="primary" @click="openCreate">新增报工</el-button>
       </SearchForm>
 
-      <BaseTable :columns="columns" :rows="rows" :total="total" @change="onPageChange">
+      <BaseTable :columns="columns" :rows="rows" :total="total" :page="page" :page-size="pageSize" @change="onPageChange">
         <template #step_type="{ row }">
-          <el-tag size="small" type="info">{{ row.step_type }}</el-tag>
+          <el-tag size="small" type="info">{{ STEP_LABEL[row.step_type] || row.step_type || '—' }}</el-tag>
         </template>
         <template #defect_qty="{ row }">
           <span :style="{ color: Number(row.defect_qty) > 0 ? 'var(--el-color-danger)' : '' }">
@@ -15,7 +15,8 @@
           </span>
         </template>
         <template #actions="{ row }">
-          <el-button link type="danger" @click="onRevoke(row)">撤销</el-button>
+          <el-tag v-if="row.status === 'revoked'" type="info" size="small">已撤销</el-tag>
+          <el-button v-else link type="danger" @click="onRevoke(row)">撤销</el-button>
         </template>
       </BaseTable>
     </div>
@@ -30,11 +31,11 @@
         </el-form-item>
         <el-form-item label="工序类型" prop="step_type">
           <el-select v-model="form.step_type" filterable style="width: 220px">
-            <el-option v-for="v in stepTypes" :key="v" :label="v" :value="v" />
+            <el-option v-for="v in stepTypes" :key="v" :label="STEP_LABEL[v]" :value="v" />
           </el-select>
         </el-form-item>
         <el-form-item label="成品批次号" prop="batch_no">
-          <el-input v-model="form.batch_no" placeholder="如 PC-20261104-001" style="width: 220px" />
+          <el-input v-model="form.batch_no" placeholder="成品批次号" style="width: 220px" />
         </el-form-item>
         <el-form-item label="合格数" prop="good_qty">
           <el-input-number v-model="form.good_qty" :min="0" :precision="3" style="width: 180px" />
@@ -48,7 +49,6 @@
         <el-form-item label="完工时间">
           <el-date-picker v-model="form.end_time" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss" />
         </el-form-item>
-        <el-alert type="info" :closable="false" title="完工时间是 B 计算换型 K2 的计时起点，请如实填写" />
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
@@ -66,11 +66,9 @@ import SearchForm from '@/components/SearchForm.vue'
 import BaseTable from '@/components/BaseTable.vue'
 import { createReport, listReports, revokeReport } from '@/api/production'
 
-// 与 B 已定口径一致：11 种 step_type，走常量不硬编码在下拉里
-const stepTypes = [
-  'cutting', 'rough_turning', 'finish_turning', 'milling', 'slot_milling',
-  'gear_milling', 'drilling', 'grinding', 'deburring', 'cleaning', 'inspection'
-]
+import { STEP_LABEL } from './stepLabels'
+
+const stepTypes = Object.keys(STEP_LABEL)
 
 const loading = ref(false)
 const saving = ref(false)
@@ -84,7 +82,7 @@ const searchFields = ref([
   { prop: 'search', label: '关键字', placeholder: '报工单号/批次号' },
   { prop: 'work_order_id', label: '工单ID', type: 'input' },
   { prop: 'step_type', label: '工序类型', type: 'select',
-    options: stepTypes.map((v) => ({ value: v, label: v })) },
+    options: stepTypes.map((v) => ({ value: v, label: STEP_LABEL[v] })) },
   { prop: 'created_at', label: '报工日期', type: 'daterange' }
 ])
 
@@ -119,7 +117,9 @@ async function load() {
   loading.value = true
   try {
     const data = await listReports({ page: page.value, page_size: pageSize.value, ...query.value })
-    rows.value = data.results || []
+    rows.value = (data.results || []).map(r => ({
+      ...r, end_time: r.end_time?.replace('T', ' ').slice(0, 16) || '—', batch_no: r.batch_no || '—'
+    }))
     total.value = data.count || 0
   } finally {
     loading.value = false
@@ -130,9 +130,6 @@ function onSearch(params) {
   query.value = params
   page.value = 1
   load()
-}
-function onReset() {
-  query.value = {}
 }
 function onPageChange({ page: p, pageSize: s }) {
   page.value = p

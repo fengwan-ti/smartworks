@@ -1,12 +1,12 @@
 <template>
   <div class="sw-page">
     <div class="sw-card">
-      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch" @reset="onReset">
+      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch">
         <el-button type="primary" @click="openCreate">新增领料单</el-button>
         <el-button @click="orderDialog = true">按工单生成</el-button>
       </SearchForm>
 
-      <BaseTable :columns="columns" :rows="rows" :total="total" @change="onPageChange">
+      <BaseTable :columns="columns" :rows="rows" :total="total" :page="page" :page-size="pageSize" @change="onPageChange">
         <template #status="{ row }">
           <StatusTag :value="row.status" :map="statusMap" />
         </template>
@@ -29,7 +29,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="工单ID">
-          <el-input-number v-model="form.work_order_id" :min="1" placeholder="B 的工单 id" style="width: 160px" />
+          <el-input-number v-model="form.work_order_id" :min="1" placeholder="选填" style="width: 160px" />
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="form.remark" />
@@ -41,10 +41,9 @@
                 <el-option v-for="o in materialList" :key="o.id" :label="o.name" :value="o.id" />
               </el-select>
               <el-input-number v-model="item.qty" :min="0.001" :precision="3" placeholder="数量" style="width: 140px" />
-              <span class="tip">批次留空 = 确认时按 FIFO 自动分配</span>
-              <el-button link type="danger" @click="form.items.splice(i, 1)">删</el-button>
+              <el-button link type="danger" @click="form.items.splice(i, 1)">删除</el-button>
             </div>
-            <el-button size="small" @click="form.items.push({ material: null, qty: undefined })">+ 加一行</el-button>
+            <el-button size="small" @click="form.items.push({ material: null, qty: undefined })">添加明细</el-button>
           </div>
         </el-form-item>
       </el-form>
@@ -60,8 +59,6 @@
         <el-form-item label="工单ID" required>
           <el-input-number v-model="orderWorkOrderId" :min="1" style="width: 200px" />
         </el-form-item>
-        <el-alert type="info" :closable="false"
-          title="B 的 BOM 展开接口未就绪前，此操作可能返回 12000 段错误" />
       </el-form>
       <template #footer>
         <el-button @click="orderDialog = false">取消</el-button>
@@ -155,9 +152,6 @@ function onSearch(params) {
   page.value = 1
   load()
 }
-function onReset() {
-  query.value = {}
-}
 function onPageChange({ page: p, pageSize: s }) {
   page.value = p
   pageSize.value = s
@@ -216,7 +210,7 @@ function openDetail(row) {
 
 async function onConfirm(row) {
   await ElMessageBox.confirm(
-    `确认领料单「${row.code}」？未指定批次的明细将按 FIFO 自动分配并扣减库存。`,
+    `确认按先进先出扣减领料单「${row.code}」的库存？`,
     '确认出库', { type: 'warning' }
   )
   await confirmOutbound(row.id)
@@ -242,9 +236,5 @@ onMounted(async () => {
   gap: 8px;
   margin-bottom: 8px;
   align-items: center;
-}
-.tip {
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
 }
 </style>

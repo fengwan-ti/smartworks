@@ -8,6 +8,7 @@ import io
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
 import pytest
@@ -66,6 +67,19 @@ class InspectionTests(APITestCase):
         self.inspection = Inspection.objects.create(
             code='JY001', inspection_type='IQC', material=self.material,
             qty=Decimal('100.000'))
+
+    def test_create_inspections_assigns_daily_codes(self):
+        prefix = timezone.localdate().strftime('JY%Y%m%d')
+        for sequence in (1, 2, 3):
+            if sequence == 3:
+                Inspection.objects.get(code=prefix + '0001').delete()
+            resp = self.client.post('/api/v1/quality/inspections/', {
+                'inspection_type': 'IQC', 'material': self.material.id, 'qty': '10',
+            }, format='json')
+            self.assertEqual(resp.status_code, 201, resp.content)
+            data = resp.json()['data']
+            self.assertEqual(data['code'], f'{prefix}{sequence:04d}')
+            self.assertEqual(Inspection.objects.get(pk=data['id']).code, data['code'])
 
     def test_submit_passed(self):
         resp = self.client.post(f'/api/v1/quality/inspections/{self.inspection.id}/submit/',

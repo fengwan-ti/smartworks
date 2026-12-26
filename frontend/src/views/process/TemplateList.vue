@@ -1,18 +1,6 @@
 <template>
-  <div class="page">
+  <div class="sw-page">
     <el-card shadow="never" class="page-card">
-      <template #header>
-        <div class="card-header">
-          <div>
-            <div class="card-title">工序模板库</div>
-            <div class="card-sub">
-              工艺配置三层结构的第一层：模板被工艺路线引用，路线可覆盖工时/参数。
-              工序类型取值见 docs/role-b-w1/07-step_type取值字典.md（11 个值，已冻结）。
-            </div>
-          </div>
-        </div>
-      </template>
-
       <div class="toolbar">
         <el-input
           v-model="query.search"
@@ -40,10 +28,9 @@
         <el-table-column label="工序类型" width="130">
           <template #default="{ row }">
             <el-tag size="small" type="info">{{ stepTypeLabel(row.step_type) }}</el-tag>
-            <div class="cell-sub">{{ row.step_type }}</div>
           </template>
         </el-table-column>
-        <el-table-column prop="std_hours" label="标准工时(h)" width="110" align="right" />
+        <el-table-column prop="std_hours" label="单件工时(h)" width="110" align="right" />
         <el-table-column label="所需设备类型" width="150">
           <template #default="{ row }">
             <el-tag v-if="row.is_equipment_free" size="small" type="warning">不占设备</el-tag>
@@ -52,7 +39,7 @@
         </el-table-column>
         <el-table-column label="关键参数" min-width="180">
           <template #default="{ row }">
-            <span class="mono cell-ellipsis">{{ jsonBrief(row.key_params) }}</span>
+            <ProcessParameters :params="row.key_params" />
           </template>
         </el-table-column>
         <el-table-column label="状态" width="90" align="center">
@@ -96,25 +83,23 @@
         <el-form-item label="模板编码" prop="code">
           <el-input
             v-model="form.code"
-            placeholder="留空自动生成 PT-###（如 PT-002）"
+            placeholder="自动编码"
             :disabled="Boolean(editingId)"
           />
         </el-form-item>
         <el-form-item label="模板名称" prop="name">
-          <el-input v-model="form.name" placeholder="如：粗车" />
+          <el-input v-model="form.name" placeholder="如粗车" />
         </el-form-item>
         <el-form-item label="工序类型" prop="step_type">
           <el-select v-model="form.step_type" placeholder="请选择" style="width: 100%">
             <el-option v-for="s in STEP_TYPES" :key="s.value" :label="`${s.label}（${s.value}）`" :value="s.value" />
           </el-select>
         </el-form-item>
-        <el-form-item label="标准工时(h)" prop="std_hours">
+        <el-form-item label="单件工时(h)" prop="std_hours">
           <el-input-number v-model="form.std_hours" :min="0.001" :max="24" :step="0.05" :precision="3" style="width: 200px" />
-          <span class="form-tip">单件工时，不含换型与准备</span>
         </el-form-item>
         <el-form-item label="不占设备">
           <el-switch v-model="form.is_equipment_free" />
-          <span class="form-tip">下料/检验等前置或质检工序：排产只占工时，不匹配设备</span>
         </el-form-item>
         <el-form-item label="所需设备类型" prop="required_equipment_type">
           <el-select v-model="form.required_equipment_type" placeholder="请选择" style="width: 100%" :disabled="form.is_equipment_free">
@@ -148,6 +133,7 @@
 </template>
 
 <script setup>
+import ProcessParameters from './ProcessParameters.vue'
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -238,11 +224,6 @@ function equipmentLabel(value) {
   return equipmentOptions.value.find((e) => e.value === value)?.label || value || '—'
 }
 
-function jsonBrief(value) {
-  if (!value || !Object.keys(value).length) return '—'
-  const text = JSON.stringify(value)
-  return text.length > 60 ? text.slice(0, 60) + '…' : text
-}
 
 async function load() {
   loading.value = true
@@ -350,7 +331,7 @@ async function toggleActive(row) {
 
 async function remove(row) {
   await ElMessageBox.confirm(
-    `确认删除工序模板「${row.code} ${row.name}」？被路线引用时后端会拒绝（12008）。`,
+    `确认删除工序模板「${row.code} ${row.name}」？`,
     '删除确认',
     { type: 'warning' },
   )
@@ -372,28 +353,12 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.page {
-  padding: 16px;
-}
 .page-card {
   border-radius: 8px;
 }
-.card-header {
-  display: flex;
-  justify-content: space-between;
-}
-.card-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--sw-primary);
-}
-.card-sub {
-  margin-top: 2px;
-  font-size: 12px;
-  color: #8a8f99;
-}
 .toolbar {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   align-items: center;
   margin-bottom: 14px;
@@ -405,25 +370,9 @@ onMounted(async () => {
   margin-top: 14px;
   justify-content: flex-end;
 }
-.cell-sub {
-  font-size: 11px;
-  color: #a0a4ad;
-}
-.cell-ellipsis {
-  display: inline-block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .mono :deep(textarea),
 .mono {
   font-family: Consolas, 'Courier New', monospace;
   font-size: 12px;
-}
-.form-tip {
-  margin-left: 10px;
-  font-size: 12px;
-  color: #8a8f99;
 }
 </style>

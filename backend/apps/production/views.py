@@ -106,6 +106,9 @@ class AnomalyViewSet(viewsets.ModelViewSet):
     filterset_class = AnomalyFilterSet
     search_fields = ('code', 'name', 'description')
 
+    def perform_create(self, serializer):
+        serializer.save(code=services.gen_anomaly_code(), reported_by=self.request.user)
+
     @action(detail=True, methods=['post'])
     def close(self, request, pk=None):
         anomaly = self.get_object()

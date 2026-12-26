@@ -135,18 +135,16 @@
             placeholder="请输入密码"
             size="large"
             show-password
-            @keyup.enter="onSubmit"
           >
             <template #prefix v-if="forgeTheme"><el-icon><Lock /></el-icon></template>
           </el-input>
         </el-form-item>
-        <el-button type="primary" size="large" class="login-btn" :loading="loading" @click="onSubmit">
+        <el-button type="primary" native-type="submit" size="large" class="login-btn" :loading="loading">
           登 录
           <el-icon v-if="forgeTheme && !loading" class="advance"><Right /></el-icon>
         </el-button>
       </el-form>
 
-      <p class="login-tip">演示账号：admin / admin123</p>
       <i v-for="n in 4" :key="n" aria-hidden="true" :class="['forge-only', 'screw', 'screw-' + n]"></i>
     </div>
     </div>
@@ -247,12 +245,6 @@ async function onSubmit() {
 .login-btn {
   width: 100%;
   margin-top: 6px;
-}
-.login-tip {
-  margin: 16px 0 0;
-  text-align: center;
-  color: #a0a6b5;
-  font-size: 12px;
 }
 
 /* 主题选择器挂在根元素，登录页的机件、表盘和表单样式仅在铸造主题下启用。 */
@@ -431,11 +423,6 @@ html[data-theme='forge'] .login-btn:hover { background: #ffd38b; }
 html[data-theme='forge'] .login-btn:focus-visible { outline: 2px solid var(--teal); outline-offset: 4px; }
 html[data-theme='forge'] .login-btn:active { box-shadow: 0 1px 0 #8e571e; }
 .advance { margin-left: 12px; font-size: 18px; }
-html[data-theme='forge'] .login-tip {
-  font-size: 13px;
-  margin-top: 25px;
-  color: var(--muted);
-}
 @media (max-width: 1020px) {
   .terminal { display: none; }
 }

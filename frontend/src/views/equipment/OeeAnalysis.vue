@@ -2,7 +2,7 @@
   <div class="sw-page" :class="forgeTheme ? 'oee-forge' : 'oee-classic'">
     <!-- 顶部筛选：日期 + 天数 + 重算。默认今天；今天没数据时自动落到最近有数据的一天 -->
     <div class="sw-toolbar sw-toolbar--card">
-      <strong style="font-size: 14px">OEE 分析</strong>
+      <strong style="font-size: 14px">统计截止日</strong>
       <el-date-picker
         v-model="statDate"
         type="date"
@@ -31,7 +31,7 @@
         </label>
       </div>
       <el-checkbox v-model="includeExcluded" size="small" style="margin-left: 8px" @change="() => load(false)">
-        含不计入设备
+        包含已排除设备
       </el-checkbox>
       <div style="margin-left: auto; display: flex; gap: 8px">
         <el-button size="small" :loading="loading" @click="load(false)">刷新</el-button>
@@ -81,8 +81,7 @@
       <template #title>
         <strong>{{ overPerfCodes.length }} 台设备性能 P &gt; 100%，共 {{ overPerfRows.length }} 条异常记录</strong>
         <span class="sw-oee-warn__sub">
-          涉及 {{ overPerfCodes.join('、') }}，异常日期为 {{ overPerfDates }}。
-          P 与 OEE 按实际计算值显示，请核对产能定额、运行时长和报工归属。
+          {{ overPerfCodes.join('、') }} · {{ overPerfDates }}
         </span>
       </template>
     </el-alert>
@@ -92,7 +91,6 @@
       <div class="sw-card">
         <div class="sw-toolbar">
           <strong style="font-size: 14px">设备 OEE 对比</strong>
-          <span class="sw-sub" style="margin-left: 8px">按计划分钟加权，OEE 从低到高排列</span>
         </div>
         <div ref="rankEl" class="sw-chart"></div>
       </div>
@@ -123,12 +121,10 @@
     <!-- 明细表：日期、设备、五个时间、产出、三率 -->
     <div class="sw-card">
       <div class="sw-toolbar">
-        <strong style="font-size: 14px">明细</strong>
-        <span class="sw-sub" style="margin-left: 8px">
-          P 超过 100% 的记录标黄，每台设备每天一条
-        </span>
+        <strong style="font-size: 14px">设备日明细</strong>
+        <span class="sw-sub">{{ rows.length }} 条</span>
       </div>
-      <el-table :data="rows" size="small" empty-text="所选日期范围没有 OEE 记录，可点击右上角「重算所选日」">
+      <el-table :data="rows" size="small" empty-text="暂无 OEE 记录">
         <el-table-column prop="stat_date" label="日期" width="110" />
         <el-table-column label="设备" min-width="150">
           <template #default="{ row }">
@@ -396,7 +392,7 @@ async function load(autoFallback = true) {
       if (id !== requestId) return
       if (latest && latest !== statDate.value) {
         statDate.value = latest
-        ElMessage.info(`所选日期没有设备运行数据，已切到最近有数据的一天：${latest}`)
+        ElMessage.info(`最近有数据的日期 ${latest}`)
         return load(false)
       }
     }

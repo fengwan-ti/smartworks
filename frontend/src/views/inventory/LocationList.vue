@@ -1,11 +1,11 @@
 <template>
   <div class="sw-page">
     <div class="sw-card">
-      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch" @reset="onReset">
+      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch">
         <el-button type="primary" @click="openCreate">新增库位</el-button>
       </SearchForm>
 
-      <BaseTable :columns="columns" :rows="rows" :total="total" @change="onPageChange">
+      <BaseTable :columns="columns" :rows="rows" :total="total" :page="page" :page-size="pageSize" @change="onPageChange">
         <template #is_receiving="{ row }">
           <el-tag v-if="row.is_receiving" size="small" type="success">收料口</el-tag>
         </template>
@@ -117,9 +117,6 @@ function onSearch(params) {
   query.value = params
   page.value = 1
   load()
-}
-function onReset() {
-  query.value = {}
 }
 function onPageChange({ page: p, pageSize: s }) {
   page.value = p

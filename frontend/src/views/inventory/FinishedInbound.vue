@@ -5,22 +5,18 @@
       <div class="sw-metric">
         <div class="sw-metric__label">入库单</div>
         <div class="sw-metric__value">{{ stats.total }}<span class="sw-metric__unit">张</span></div>
-        <div class="sw-metric__foot">当前筛选条件下</div>
       </div>
       <div class="sw-metric" :class="{ 'sw-metric--warn': stats.draft > 0 }">
-        <div class="sw-metric__label">待确认</div>
+        <div class="sw-metric__label">本页待确认入库</div>
         <div class="sw-metric__value">{{ stats.draft }}<span class="sw-metric__unit">张</span></div>
-        <div class="sw-metric__foot">草稿未写库存流水</div>
       </div>
       <div class="sw-metric">
-        <div class="sw-metric__label">已入库数量</div>
+        <div class="sw-metric__label">本页已入库数量</div>
         <div class="sw-metric__value">{{ stats.confirmedQty }}<span class="sw-metric__unit">件</span></div>
-        <div class="sw-metric__foot">只算已确认单</div>
       </div>
       <div class="sw-metric">
         <div class="sw-metric__label">发货单</div>
         <div class="sw-metric__value">{{ stats.shipments }}<span class="sw-metric__unit">张</span></div>
-        <div class="sw-metric__foot">见下方"发货出库"标签</div>
       </div>
     </div>
 
@@ -31,13 +27,10 @@
           <div class="sw-toolbar">
             <el-button type="primary" @click="openCreate">新增入库单</el-button>
             <el-button :loading="loading" @click="loadInbounds">刷新</el-button>
-            <span class="sw-sub" style="margin-left: auto; align-self: center">
-              单号 PI-YYYYMMDD-NNN 自动生成；确认后才写库存流水，草稿可删可改
-            </span>
           </div>
 
           <BaseTable :columns="inboundColumns" :rows="inboundRows" :total="inboundTotal"
-                     @change="onInboundPage">
+                     :page="inboundPage" :page-size="inboundPageSize" @change="onInboundPage">
             <template #status="{ row }">
               <StatusTag :value="row.status" :map="statusMap" />
             </template>
@@ -58,13 +51,10 @@
           <div class="sw-toolbar">
             <el-button type="primary" @click="openShipment">新增发货单</el-button>
             <el-button :loading="shipmentLoading" @click="loadShipments">刷新</el-button>
-            <span class="sw-sub" style="margin-left: auto; align-self: center">
-              确认发货按批次先进先出扣减；库存不足会指出是哪个批次不够
-            </span>
           </div>
 
           <BaseTable :columns="shipmentColumns" :rows="shipmentRows" :total="shipmentTotal"
-                     @change="onShipmentPage">
+                     :page="shipmentPage" :page-size="shipmentPageSize" @change="onShipmentPage">
             <template #status="{ row }">
               <StatusTag :value="row.status" :map="statusMap" />
             </template>
@@ -90,17 +80,13 @@
         </el-form-item>
         <el-form-item label="批次" prop="batch">
           <el-select v-model="form.batch" filterable style="width: 100%"
-                     :placeholder="form.product ? '只列出该产品的批次' : '先选产品'">
+                     :placeholder="form.product ? '选择批次' : '先选产品'">
             <el-option v-for="o in filteredBatches" :key="o.id"
                        :label="`${o.batch_no}（可用 ${o.qty}）`" :value="o.id" />
           </el-select>
-          <div class="sw-sub" style="margin-top: 4px">
-            批次的归属产品必须和上面选的产品一致，否则后端报 14104
-          </div>
         </el-form-item>
         <el-form-item label="数量" prop="qty">
           <el-input-number v-model="form.qty" :min="0.001" :precision="3" :step="10" />
-          <span class="sw-sub" style="margin-left: 8px">单位与产品一致（件/套）</span>
         </el-form-item>
         <el-form-item label="仓库" prop="warehouse">
           <el-select v-model="form.warehouse" filterable style="width: 100%">
@@ -111,10 +97,10 @@
           <el-date-picker v-model="form.inbound_date" type="date" value-format="YYYY-MM-DD" />
         </el-form-item>
         <el-form-item label="工单号">
-          <el-input v-model="form.work_order_code" placeholder="来自 B 的工单，可为空" />
+          <el-input v-model="form.work_order_code" placeholder="选填" />
         </el-form-item>
         <el-form-item label="检验单号">
-          <el-input v-model="form.inspection_code" placeholder="来自 C 的检验单，可为空" />
+          <el-input v-model="form.inspection_code" placeholder="选填" />
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="form.remark" type="textarea" :rows="2" />
@@ -143,7 +129,7 @@
           <el-date-picker v-model="shipmentForm.ship_date" type="date" value-format="YYYY-MM-DD" />
         </el-form-item>
         <el-form-item label="订单号">
-          <el-input v-model="shipmentForm.order_code" placeholder="可为空" />
+          <el-input v-model="shipmentForm.order_code" placeholder="选填" />
         </el-form-item>
         <el-form-item label="明细" required>
           <div class="item-rows">
@@ -154,10 +140,10 @@
                            :value="o.id" />
               </el-select>
               <el-input-number v-model="item.qty" :min="0.001" :precision="3" placeholder="数量" style="width: 140px" />
-              <el-button link type="danger" @click="shipmentForm.items.splice(i, 1)">删</el-button>
+              <el-button link type="danger" @click="shipmentForm.items.splice(i, 1)">删除</el-button>
             </div>
             <el-button size="small" @click="shipmentForm.items.push({ batch: null, qty: undefined })">
-              + 加一行
+              添加明细
             </el-button>
           </div>
         </el-form-item>
@@ -244,7 +230,7 @@ const stats = computed(() => {
     confirmedQty: rows
       .filter((r) => r.status === 'confirmed')
       .reduce((sum, r) => sum + Number(r.qty || 0), 0)
-      .toFixed(0),
+      .toLocaleString('zh-CN', { maximumFractionDigits: 3 }),
     shipments: shipmentTotal.value
   }
 })
@@ -388,7 +374,7 @@ async function onSaveInbound() {
       inspection_code: form.inspection_code || '',
       remark: form.remark || ''
     })
-    ElMessage.success('入库单已创建（草稿），确认后才写库存流水')
+    ElMessage.success('入库草稿已保存')
     dialogVisible.value = false
     loadInbounds()
   } catch (e) {

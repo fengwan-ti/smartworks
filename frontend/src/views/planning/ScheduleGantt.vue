@@ -1,25 +1,31 @@
 <template>
-  <div class="p-page">
-    <el-card shadow="never">
-      <template #header>
-        <div class="head">
-          <div>
-            <div class="title">排产方案与甘特图</div>
-            <div class="sub">规则版：交期优先 → 最早可用设备 → 换型矩阵加换型时间；下料/检验不占设备</div>
-          </div>
-          <div class="actions">
-            <el-select v-model="mpsId" placeholder="选择 MPS" style="width: 190px">
-              <el-option v-for="m in mpsList" :key="m.id" :label="`${m.code}（${m.period}）`" :value="m.id" />
-            </el-select>
-            <el-date-picker v-model="startDate" type="date" value-format="YYYY-MM-DD" placeholder="计划起始" style="width: 140px" />
-            <el-button type="primary" :loading="running" @click="run">运行排产</el-button>
-            <el-button type="success" :loading="deriving" :disabled="!plan" @click="deriveTransport">派生搬运任务</el-button>
-            <el-button @click="loadLatest">刷新</el-button>
+  <div class="sw-page">
+    <div class="sw-card">
+      <div class="head">
+        <div class="title">排产方案</div>
+        <div class="actions">
+          <el-select v-model="mpsId" placeholder="选择主生产计划" style="width: 220px">
+            <el-option v-for="m in mpsList" :key="m.id" :label="`${m.code}（${m.period || m.name || m.code}）`" :value="m.id" />
+          </el-select>
+          <el-date-picker v-model="startDate" type="date" value-format="YYYY-MM-DD" placeholder="计划起始" style="width: 140px" />
+          <el-button type="primary" :loading="running" :disabled="!mpsId || !startDate" @click="run">运行排产</el-button>
+          <el-button @click="loadLatest">刷新</el-button>
+        </div>
+      </div>
+      <template v-if="plan">
+        <div class="plan-line">
+          <b :title="plan.name">{{ plan.code }}</b>
+          <el-tag :type="plan.status === 'confirmed' ? 'success' : 'info'" size="small">
+            {{ plan.status === 'confirmed' ? '已确认' : '草稿' }}
+          </el-tag>
+          <span v-if="plan.mps_code">{{ plan.mps_code }}</span>
+          <span>起始 {{ fmt(plan.start_at) }}</span>
+          <span v-if="legs.length" class="legs-tip">转序 {{ legs.length }} 段</span>
+          <div class="plan-actions">
+            <el-button v-if="plan.status === 'draft'" type="primary" plain @click="confirmPlanRow">确认方案</el-button>
+            <el-button type="success" :loading="deriving" :disabled="!legs.length" @click="deriveTransport">生成搬运任务</el-button>
           </div>
         </div>
-      </template>
-
-      <template v-if="plan">
         <div class="kpi-row">
           <div class="kpi"><div class="kpi-num">{{ plan.kpi.work_order_count ?? '-' }}</div><div class="kpi-label">工单数</div></div>
           <div class="kpi"><div class="kpi-num">{{ plan.kpi.operation_count ?? '-' }}</div><div class="kpi-label">工序数</div></div>
@@ -31,16 +37,17 @@
         <el-alert v-if="plan.kpi.warnings && plan.kpi.warnings.length" type="warning" :closable="false" show-icon
           :title="plan.kpi.warnings.join('；')" style="margin-bottom: 10px" />
 
-        <div class="plan-line">
-          方案：<b>{{ plan.code }}</b> · {{ plan.name }} · 状态 {{ plan.status }} · 起始 {{ plan.start_at }}
-          <el-button v-if="plan.status === 'draft'" link type="primary" @click="confirmPlanRow">确认方案</el-button>
-          <span v-if="legs.length" class="legs-tip">转序 leg：{{ legs.length }} 条（派生到 D 的搬运任务）</span>
-        </div>
         <el-alert v-if="legWarnings.length" type="warning" :closable="false" show-icon
-          :title="`有 ${legWarnings.length} 条 leg 缺工位绑定，派生会失败：` + legWarnings.slice(0, 2).join('；')"
+          :title="`${legWarnings.length} 段未绑定工位 · ` + legWarnings.slice(0, 2).join('、')"
           style="margin-bottom: 8px" />
 
-        <div ref="chartEl" class="gantt"></div>
+        <div class="gantt-title">
+          <b>工序甘特图</b>
+          <span v-for="type in visibleSteps" :key="type">
+            <i :style="{ background: stepColor(type) }"></i>{{ STEP_LABEL[type] || type }}
+          </span>
+        </div>
+        <div ref="chartEl" class="gantt" :style="{ height: chartHeight + 'px' }"></div>
 
         <div class="bottom-grid">
           <div>
@@ -50,7 +57,9 @@
               <el-table-column prop="product_code" label="产品" width="120" />
               <el-table-column prop="qty" label="数量" width="90" align="right" />
               <el-table-column prop="due_date" label="交期" width="110" />
-              <el-table-column prop="status" label="状态" width="90" />
+              <el-table-column prop="status" label="状态" width="90">
+                <template #default="{ row }">{{ ORDER_STATUS[row.status] || row.status }}</template>
+              </el-table-column>
               <el-table-column label="操作工" min-width="120">
                 <template #default="{ row }">
                   {{ (row.operations || []).map((o) => o.operator || '—').join(' / ') }}
@@ -77,15 +86,17 @@
           </div>
         </div>
       </template>
-      <el-empty v-else description="选择 MPS 后点“运行排产”，或先到订单模块生成 MPS" />
-    </el-card>
+      <el-empty v-else description="暂无排产方案" />
+    </div>
   </div>
 </template>
 
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { forgeTheme, reducedMotion } from '@/composables/useMotion'
 import * as echarts from 'echarts'
 import { ElMessage } from 'element-plus'
+import { STEP_LABEL } from '@/views/production/stepLabels'
 import { fetchMpsList } from '@/api/order'
 import {
   autoAssignWorkOrder, confirmPlan, deriveTransportTasks, fetchEquipments,
@@ -98,11 +109,16 @@ const COLORS = {
   drilling: '#e6a23c', grinding: '#f56c6c', deburring: '#d4a017',
   cleaning: '#17b3a3', inspection: '#9254de',
 }
-const STEP_LABEL = {
-  cutting: '下料', rough_turning: '粗车', finish_turning: '精车', milling: '铣削',
-  slot_milling: '铣槽', gear_milling: '滚齿', drilling: '钻孔', grinding: '磨削',
-  deburring: '去毛刺', cleaning: '清洗', inspection: '检验',
+const BRASS_COLORS = {
+  cutting: '#b1c0c0', rough_turning: '#5fb5cc', finish_turning: '#97d9ff', milling: '#52c9b0',
+  slot_milling: '#a3d377', gear_milling: '#cd8b62', drilling: '#efb761', grinding: '#ff8069',
+  deburring: '#ffd793', cleaning: '#7ad8de', inspection: '#c1a2ff',
 }
+const ORDER_STATUS = {
+  draft: '草稿', planned: '已排产', released: '已下达', in_production: '生产中',
+  completed: '已完工', closed: '已关闭', cancelled: '已取消',
+}
+const stepColor = type => (forgeTheme.value ? BRASS_COLORS : COLORS)[type] || '#579ed6'
 
 const mpsList = ref([])
 const mpsId = ref(null)
@@ -113,6 +129,8 @@ const plan = ref(null)
 const legs = ref([])
 const legWarnings = ref([])
 const bars = ref([])
+const visibleSteps = computed(() => [...new Set(bars.value.map(b => b.step_type))])
+const chartHeight = computed(() => Math.max(210, Math.min(620, new Set(bars.value.map(b => b.work_order)).size * 34 + 74)))
 const workOrders = ref([])
 const loadRows = ref([])
 const chartEl = ref(null)
@@ -141,7 +159,6 @@ async function loadLatest() {
   const data = await fetchPlans({ page: 1, page_size: 1 })
   const latest = (data.results || [])[0]
   if (latest) await showPlan(latest)
-  else ElMessage.info('还没有排产方案，先点“运行排产”')
 }
 
 async function showPlan(p) {
@@ -168,26 +185,40 @@ async function showPlan(p) {
 function renderChart() {
   if (!chartEl.value) return
   if (!chart) chart = echarts.init(chartEl.value)
+  else chart.resize()
+  const forge = forgeTheme.value
+  const ink = forge ? '#c3d1ca' : '#536477'
+  const grid = forge ? '#38494c' : '#e4e7ed'
   const rows = [...new Set(bars.value.map((b) => b.work_order))]
   const data = bars.value.map((b) => ({
     name: `${b.work_order} ${STEP_LABEL[b.step_type] || b.step_type}`,
     value: [rows.indexOf(b.work_order), new Date(b.start).getTime(), new Date(b.end).getTime()],
-    itemStyle: { color: COLORS[b.step_type] || '#409eff' },
+    itemStyle: { color: stepColor(b.step_type) },
     detail: b,
   }))
   chart.setOption({
+    animation: !reducedMotion.value,
+    animationDuration: 400,
     tooltip: {
+      renderMode: 'richText',
+      backgroundColor: forge ? '#111c20' : '#fff', borderColor: grid, textStyle: { color: ink },
       formatter: (p) => {
         const b = p.data.detail
-        return `${b.work_order} · ${b.product} ${b.product_name}<br/>`
-          + `#${b.seq} ${STEP_LABEL[b.step_type] || b.step_type} ${b.step_label ? '· ' + b.step_label : ''}<br/>`
-          + `设备：${b.equipment || '不占设备'}<br/>`
+        return `${b.work_order} · ${b.product} ${b.product_name}\n`
+          + `#${b.seq} ${STEP_LABEL[b.step_type] || b.step_type} ${b.step_label ? '· ' + b.step_label : ''}\n`
+          + `设备 ${b.equipment || '不占设备'}\n`
           + `${fmt(b.start)} → ${fmt(b.end)}${b.changeover_minutes ? '（含换型 ' + b.changeover_minutes + ' 分）' : ''}`
       },
     },
     grid: { left: 120, right: 24, top: 20, bottom: 40 },
-    xAxis: { type: 'time', axisLabel: { formatter: (v) => fmt(new Date(v).toISOString()) } },
-    yAxis: { type: 'category', data: rows, axisLabel: { fontSize: 11 } },
+    xAxis: { type: 'time', axisLabel: {
+      color: ink, hideOverlap: true,
+      formatter: v => new Date(v).toLocaleString('zh-CN', {
+        timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
+      }),
+    }, splitLine: { lineStyle: { color: grid } } },
+    yAxis: { type: 'category', data: rows, axisLabel: { fontSize: 11, color: ink },
+      splitLine: { show: true, lineStyle: { color: grid } } },
     series: [{
       type: 'custom',
       renderItem: (params, api) => {
@@ -223,7 +254,7 @@ async function deriveTransport() {
     const data = await deriveTransportTasks({ plan: plan.value.code, legs: legs.value })
     const failed = (data.failed && data.failed.length) || 0
     ElMessage.success(`搬运任务：新建 ${data.created}，已存在 ${data.existed}，失败 ${failed}`)
-    if (failed) ElMessage.warning('有失败 leg，检查工位/路网后重试')
+    if (failed) ElMessage.warning('部分搬运任务生成失败')
   } finally { deriving.value = false }
 }
 
@@ -233,11 +264,12 @@ async function confirmPlanRow() {
 }
 
 function onResize() { chart && chart.resize() }
+watch([forgeTheme, reducedMotion], renderChart, { flush: 'post' })
 
 onMounted(async () => {
+  window.addEventListener('resize', onResize)
   await loadMps()
   await loadLatest()
-  window.addEventListener('resize', onResize)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('resize', onResize)
@@ -246,17 +278,23 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.p-page { padding: 14px; }
-.head { display: flex; justify-content: space-between; align-items: flex-start; }
+.head, .plan-line, .actions, .plan-actions, .gantt-title {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+}
+.head { justify-content: space-between; padding-bottom: 14px; border-bottom: 1px solid var(--el-border-color); }
 .title { font-size: 16px; font-weight: 600; color: var(--sw-primary); }
-.sub { font-size: 12px; color: #8a8f99; margin-top: 4px; }
-.actions { display: flex; gap: 8px; align-items: center; }
+.plan-actions { margin-left: auto; }
+.plan-actions .el-button, .actions .el-button { margin-left: 0; }
 .kpi-row { display: flex; gap: 12px; margin: 6px 0 12px; flex-wrap: wrap; }
-.kpi { flex: 1; min-width: 100px; background: #f5f7fa; border-radius: 6px; padding: 8px 12px; }
+.kpi { flex: 1; min-width: 100px; background: var(--well, #f5f7fa); border-radius: 5px; padding: 10px 12px; border-left: 3px solid var(--sw-primary); }
 .kpi-num { font-size: 20px; font-weight: 600; color: var(--sw-primary); }
-.kpi-label { font-size: 12px; color: #8a8f99; }
-.plan-line { font-size: 13px; color: #606266; margin-bottom: 8px; }
-.legs-tip { margin-left: 12px; color: #67c23a; font-size: 12px; }
-.gantt { width: 100%; height: 420px; border: 1px solid #ebeef5; border-radius: 4px; }
-.bottom-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; margin-top: 8px; }
+.kpi-label { font-size: 12px; color: var(--el-text-color-secondary); }
+.plan-line { font-size: 13px; color: var(--el-text-color-regular); margin: 14px 0; }
+.legs-tip { color: var(--el-color-success); }
+.gantt-title { font-size: 13px; margin: 16px 0 10px; }
+.gantt-title span { color: var(--el-text-color-secondary); font-size: 12px; }
+.gantt-title i { display: inline-block; width: 9px; height: 9px; margin-right: 5px; border-radius: 2px; }
+.gantt { width: 100%; background: var(--well, transparent); border: 1px solid var(--el-border-color-light); border-radius: 4px; }
+.bottom-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(245px, 1fr); gap: 16px; margin-top: 8px; }
+@media (max-width: 1300px) { .bottom-grid { grid-template-columns: minmax(0, 1fr); } }
 </style>
