@@ -41,8 +41,7 @@ ortools>=9.10            # CP-SAT：排产优化 + AGV 分配排序
 scikit-learn>=1.5        # 设备三态 RandomForest（ml_monitor.py）
 joblib>=1.4              # 模型文件读写（data/models/*.joblib）
 
-# ONNX 推理适配器（algorithms/vision/backend.py）—— 可选：
-# 目前仓库没有训练好的权重，默认走传统 CV；要试深度学习再取消注释。
-# 体积较大（约 200MB），装不上不影响任何现有功能。
-# onnxruntime>=1.18
+# ONNX 推理适配器（algorithms/vision/backend.py）
+# 目前仓库没有训练好的权重，默认走传统 CV/LR；适配器已就绪，不等同于 CNN 已上线。
+onnxruntime>=1.18
 

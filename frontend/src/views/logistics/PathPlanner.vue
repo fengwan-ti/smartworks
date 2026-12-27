@@ -32,6 +32,10 @@
           @hover="onPickerHover"
         />
 
+        <el-select v-model="algorithm" aria-label="路径算法" :disabled="loading" style="width: 150px">
+          <el-option label="Dijkstra" value="dijkstra" />
+          <el-option label="A*" value="astar" />
+        </el-select>
         <el-button type="primary" :loading="loading" @click="onPlan">计算最短路径</el-button>
         <el-button @click="onReset">清除</el-button>
 
@@ -186,6 +190,7 @@ const nodes = ref([])
 const edges = ref([])
 const health = ref(null)
 const from = ref('')
+const algorithm = ref('dijkstra')
 const to = ref('')
 const result = ref(null)
 const loading = ref(false)
@@ -377,7 +382,7 @@ const pathPoints = computed(() => {
 
 // ---------------- 点图选点 ----------------
 let requestId = 0
-watch([from, to], () => {
+watch([from, to, algorithm], () => {
   requestId++
   result.value = null
   loading.value = false
@@ -440,7 +445,7 @@ async function onPlan() {
   const id = ++requestId
   loading.value = true
   try {
-    const data = await shortestPath(from.value, to.value)
+    const data = await shortestPath(from.value, to.value, algorithm.value)
     if (id !== requestId) return
     if (!data || !data.path || !data.path.length) {
       ElMessage.error('两点之间不可达')

@@ -88,7 +88,43 @@ def _changeover_minutes(from_product, to_product):
 
 @transaction.atomic
 def run_schedule(mps_id, start_at=None, name=None, frozen_until=None,
-                 changeover_scale=1.0):
+                 changeover_scale=1.0, solver='rule', time_limit=10,
+                 std_hours_scale=1.0, demand_scale=1.0):
+    """规则版 / CP-SAT 优化版排产。
+
+    solver='rule'  第一代规则排产（默认，保证一定能出可行解）
+    solver='cpsat' 先跑规则版，再用 OR-Tools CP-SAT 优化；失败自动回退规则版
+
+    std_hours_scale / demand_scale 是敏感性分析用的单因素扰动：
+        标准工时整体乘系数 / MPS 需求整体乘系数；生产默认都是 1.0。
+    """
+    if solver not in ('rule', 'cpsat'):
+        raise BizError(12004, f'不支持的排产求解器：{solver}')
+    try:
+        std_hours_scale = float(std_hours_scale)
+        demand_scale = float(demand_scale)
+    except (TypeError, ValueError):
+        raise BizError(12004, 'std_hours_scale / demand_scale 必须是数字') from None
+    if not 0 < std_hours_scale <= 5 or not 0 < demand_scale <= 5:
+        raise BizError(12004, 'std_hours_scale / demand_scale 必须在 (0, 5] 之间')
+
+    if solver == 'cpsat':
+        # 规则版先保证可行，再在它的工单/工序上做优化，避免重复造工单
+        plan = run_schedule(
+            mps_id, start_at=start_at, name=name, frozen_until=frozen_until,
+            changeover_scale=changeover_scale, solver='rule',
+            std_hours_scale=std_hours_scale, demand_scale=demand_scale,
+        )
+        from .optimization import optimize_plan
+        try:
+            time_limit = int(time_limit)
+        except (TypeError, ValueError):
+            raise BizError(12004, 'time_limit 必须是整数秒') from None
+        return optimize_plan(
+            plan, time_limit=max(1, min(time_limit, 120)),
+            changeover_scale=float(changeover_scale),
+        )
+
     try:
         mps = Mps.objects.prefetch_related('items__product').get(pk=mps_id)
     except Mps.DoesNotExist as exc:
@@ -156,9 +192,10 @@ def run_schedule(mps_id, start_at=None, name=None, frozen_until=None,
 
     created_orders = []
     for item, due, order in work_orders:
+        effective_qty = Decimal(item.qty) * Decimal(str(demand_scale))
         wo = WorkOrder.objects.create(
             code=generate_wo_code(), product=item.product, mps=mps, order=order,
-            qty=item.qty, due_date=due, frozen_until=frozen_until,
+            qty=effective_qty, due_date=due, frozen_until=frozen_until,
             priority=order.priority if order else 5,
             remark=f'由 {mps.code} 生成',
         )
@@ -168,7 +205,9 @@ def run_schedule(mps_id, start_at=None, name=None, frozen_until=None,
         wo_end = None
         for step in ops:
             free = step.is_equipment_free
-            duration = int(Decimal(item.qty) * Decimal(step.std_hours) * 60)
+            duration = int(
+                effective_qty * Decimal(step.std_hours)
+                * Decimal(str(std_hours_scale)) * 60)
             duration = max(duration, 1)
             op = WorkOrderOperation.objects.create(
                 work_order=wo, seq=step.seq, template=step.template,
@@ -259,6 +298,7 @@ def plan_gantt(plan):
             'seq': op.seq,
             'step_type': op.step_type,
             'step_label': op.template.name if op.template else op.step_type,
+            'equipment_id': d.equipment_id,
             'equipment': d.equipment.code if d.equipment else '',
             'workstation_code': ws.code if ws else '',
             'agv_load_point': ws.agv_load_point if ws else '',
@@ -372,8 +412,20 @@ def assign_operation(work_order_id, seq, user_id):
     return op
 
 
-def auto_assign_operations(work_order_id):
-    """整张工单自动派工：每道工序按技能找合格人员，优先派给当前任务最少的人。"""
+def auto_assign_operations(work_order_id, strategy='greedy'):
+    """整张工单自动派工：每道工序按技能找合格人员。
+
+    strategy='greedy'：逐工序选当前负载最小的人（默认，保证有结果）
+    strategy='cpsat' ：整张工单一起做负载均衡，失败回退 greedy
+    """
+    if strategy not in ('greedy', 'cpsat'):
+        raise BizError(12004, f'不支持的派工策略：{strategy}')
+    if strategy == 'cpsat':
+        from .optimization import optimize_dispatch
+        result = optimize_dispatch(work_order_id)
+        if result is not None:
+            return result
+
     from django.db.models import Count
 
     from apps.core.models import User

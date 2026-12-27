@@ -91,6 +91,46 @@ def dijkstra(adj, start):
     return dist, prev
 
 
+def astar(adj, start, end, coords):
+    """A* 最短路（Dijkstra 的启发式版本）。
+
+    heuristic 用节点坐标的欧氏直线距离；因为路网边长 >= 直线距离，
+    所以它是 admissible（不高估），A* 仍然得到精确最短路。
+    返回 (dist, prev, expanded)；expanded 是弹出/扩展的节点数，用于对比效率。
+    """
+    if start not in adj:
+        raise NodeNotFound(start)
+    if end not in adj:
+        raise NodeNotFound(end)
+
+    def h(code):
+        if not coords or code not in coords or end not in coords:
+            return 0.0
+        x1, y1 = coords[code]
+        x2, y2 = coords[end]
+        return ((x1 - x2) ** 2 + (y1 - y2) ** 2) ** 0.5
+
+    dist = {code: UNREACHABLE for code in adj}
+    prev = {code: None for code in adj}
+    dist[start] = 0
+    heap = [(h(start), 0, start)]
+    expanded = 0
+    while heap:
+        _, d, u = heapq.heappop(heap)
+        if dist[u] is not None and d > dist[u]:
+            continue
+        expanded += 1
+        if u == end:
+            break
+        for v, w in adj[u]:
+            nd = d + w
+            if dist[v] is None or nd < dist[v]:
+                dist[v] = nd
+                prev[v] = u
+                heapq.heappush(heap, (nd + h(v), nd, v))
+    return dist, prev, expanded
+
+
 def build_distance_matrix(nodes, edges):
     """全对全距离矩阵。
 

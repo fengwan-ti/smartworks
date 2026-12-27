@@ -8,6 +8,10 @@
             <el-option v-for="m in mpsList" :key="m.id" :label="`${m.code}（${m.period || m.name || m.code}）`" :value="m.id" />
           </el-select>
           <el-date-picker v-model="startDate" type="date" value-format="YYYY-MM-DD" placeholder="计划起始" style="width: 140px" />
+          <el-select v-model="solver" aria-label="排产算法" :disabled="running" style="width: 150px">
+            <el-option label="规则排产" value="rule" />
+            <el-option label="CP-SAT 优化" value="cpsat" />
+          </el-select>
           <el-button type="primary" :loading="running" :disabled="!mpsId || !startDate" @click="run">运行排产</el-button>
           <el-button @click="loadLatest">刷新</el-button>
         </div>
@@ -123,6 +127,7 @@ const stepColor = type => (forgeTheme.value ? BRASS_COLORS : COLORS)[type] || '#
 const mpsList = ref([])
 const mpsId = ref(null)
 const startDate = ref(new Date().toISOString().slice(0, 10))
+const solver = ref('rule')
 const running = ref(false)
 const deriving = ref(false)
 const plan = ref(null)
@@ -149,7 +154,9 @@ async function run() {
   running.value = true
   try {
     const startAt = `${startDate.value}T08:00:00+08:00`
-    const created = await runSchedule({ mps_id: mpsId.value, start_at: startAt })
+    const created = await runSchedule({
+      mps_id: mpsId.value, start_at: startAt, solver: solver.value, time_limit: 10,
+    })
     ElMessage.success(`已生成方案 ${created.code}`)
     await showPlan(created)
   } finally { running.value = false }

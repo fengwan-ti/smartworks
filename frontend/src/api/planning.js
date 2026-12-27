@@ -58,8 +58,8 @@ export function deriveTransportTasks(data) {
 export function fetchDispatchCandidates(workOrderId) {
   return request.get(`/planning/work-orders/${workOrderId}/dispatch/`)
 }
-export function autoAssignWorkOrder(workOrderId) {
-  return request.post(`/planning/work-orders/${workOrderId}/auto-assign/`)
+export function autoAssignWorkOrder(workOrderId, data = { strategy: 'cpsat' }) {
+  return request.post(`/planning/work-orders/${workOrderId}/auto-assign/`, data)
 }
 export function assignOperation(workOrderId, seq, userId) {
   return request.post(`/planning/work-orders/${workOrderId}/operations/${seq}/assign/`, { user_id: userId })

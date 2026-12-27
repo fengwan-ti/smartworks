@@ -4,7 +4,9 @@
       <div class="actions">
         <span>模型</span>
         <el-select v-model="model" aria-label="模型" :disabled="running" style="width: 160px">
+          <el-option label="自动选模" value="auto" />
           <el-option label="SARIMA" value="sarima" />
+          <el-option label="加权集成" value="ensemble" />
           <el-option label="指数平滑" value="exp_smoothing" />
           <el-option label="移动平均 MA(4)" value="moving_average" />
           <el-option label="季节朴素" value="seasonal_naive" />
@@ -31,6 +33,11 @@
         <el-table :data="results" border size="small" row-key="product" :current-row-key="selected"
           highlight-current-row @row-click="selectProduct">
           <el-table-column prop="product" label="产品编码" width="120" />
+          <el-table-column label="模型" width="120">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.model === 'ensemble' ? 'success' : 'info'">{{ row.model }}</el-tag>
+            </template>
+          </el-table-column>
           <el-table-column label="MAPE" width="110" align="right">
             <template #default="{ row }">
               <el-tag :type="row.mape < row.baseline_seasonal_mape ? 'success' : 'warning'" size="small">{{ row.mape }}%</el-tag>
@@ -68,7 +75,7 @@ import { ElMessage } from 'element-plus'
 import { runForecast } from '@/api/order'
 import { productOptions } from '@/api/masterdata'
 
-const model = ref('sarima')
+const model = ref('auto')
 const horizon = ref(8)
 const running = ref(false)
 const loading = ref(true)

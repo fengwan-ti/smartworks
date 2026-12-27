@@ -95,6 +95,10 @@
         <el-input-number v-model="limit" :min="1" :max="200" :step="5"
                          aria-label="任务上限" style="width: 126px" />
 
+        <el-select v-model="solver" aria-label="调度算法" :disabled="computing || applying" style="width: 176px">
+          <el-option label="贪心插入 + 任务重排" value="greedy" />
+          <el-option label="CP-SAT 分配与排序" value="cpsat" />
+        </el-select>
         <el-button type="primary" :loading="computing" :disabled="applying" @click="onCompute(false)">生成草案</el-button>
         <el-button type="success" :loading="applying" :disabled="computing" @click="onCompute(true)">
           计算并下发
@@ -239,6 +243,7 @@ const loadingHistory = ref(false)
 const selectedAgvs = ref([])
 const selectedTasks = ref([])
 const limit = ref(50)
+const solver = ref('cpsat')
 const agvOptions = ref([])
 const taskOptions = ref([])
 
@@ -248,6 +253,7 @@ const appliedPlan = ref(false)
 const taskLabels = { feed: '领料', transfer: '转序', inbound: '成品入库', return: '退料' }
 
 function algorithmLabel(name) {
+  if (name === 'cpsat_route') return 'CP-SAT 分配与排序'
   if (name === 'greedy_insertion+relocate') return '贪心插入 + 任务重排'
   if (name === 'nearest_agv') return '就近派车'
   return name || '—'
@@ -306,7 +312,9 @@ async function onCompute(apply) {
       apply,
       limit: limit.value,
       agv_codes: selectedAgvs.value,
-      task_codes: selectedTasks.value
+      task_codes: selectedTasks.value,
+      solver: solver.value,
+      time_limit: 10
     }
     const data = await buildSchedule(payload)
     appliedPlan.value = apply
