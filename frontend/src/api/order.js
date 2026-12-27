@@ -18,4 +18,8 @@ export function fetchMps(id) { return request.get(`${MPS}${id}/`) }
 export function mpsFromOrders(data) { return request.post(`${MPS}from-orders/`, data) }
 export function checkKit(id) { return request.post(`${MPS}${id}/check-kit/`) }
 export function fetchForecasts(params) { return request.get('/order/forecasts/', { params }) }
-export function runForecast(data) { return request.post('/order/forecasts/run/', data) }
+export function runForecast(data) {
+  // 自动选模和集成会为多个产品拟合多组模型，单次计算可能超过通用的 20 秒。
+  const config = ['auto', 'ensemble'].includes(data?.model) ? { timeout: 180000 } : {}
+  return request.post('/order/forecasts/run/', data, config)
+}
