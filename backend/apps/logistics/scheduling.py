@@ -243,7 +243,8 @@ def plan_multi_agv(*, agvs, tasks, dist,
                    handling_seconds=DEFAULT_HANDLING_SECONDS,
                    max_iterations=100,
                    battery_reserve=DEFAULT_BATTERY_RESERVE,
-                   full_range_mm=DEFAULT_FULL_RANGE_MM):
+                   full_range_mm=DEFAULT_FULL_RANGE_MM,
+                   solver='greedy', time_limit=5):
     """**任务 2：多机调度。** 多台车、多条任务 -> 谁干哪些、按什么顺序。
 
     两段式（这是本项目的算法骨架，答辩就讲这个）：
@@ -296,8 +297,14 @@ def plan_multi_agv(*, agvs, tasks, dist,
             if metrics is None:
                 continue
             # 载重与电量约束：违反就不许放（宁可放不下，也不给一个现场干不了的方案）
-            weight = sum(float(t.get('weight') or 0) for t in cand)
-            if weight > float(agv.get('capacity_kg') or 500):
+            #
+            # 载重按**单趟**判定：一条任务就是一趟，货装不上车才是"派不出去"。
+            # 2026-11-15 用 16 条 legs 演示时踩到的坑：原来写的是整条路线重量求和，
+            # 那是"所有货同时装在车上"的算法 —— 4 条 600 kg 累成 2400 kg，
+            # 连 1000 kg 的 AGV-02 都一条接不了，而现场实际是跑 4 趟。
+            # 分批（同一趟捎几单）由 _split_by_capacity 负责，这里不重复做。
+            capacity = float(agv.get('capacity_kg') or 500)
+            if any(float(t.get('weight') or 0) > capacity for t in cand):
                 continue
             cost_pct = (metrics['empty_mm'] + metrics['loaded_mm']) / full_range_mm * 100
             if float(agv.get('battery') or 100) - cost_pct < battery_reserve:
@@ -338,9 +345,9 @@ def plan_multi_agv(*, agvs, tasks, dist,
                                                handling_seconds)
                     trial_dst = (routes[dst['code']][:index] + [task]
                                  + routes[dst['code']][index:])
-                    # 约束复核（搬过去可能超载/超电量）
-                    weight = sum(float(t.get('weight') or 0) for t in trial_dst)
-                    if weight > float(dst.get('capacity_kg') or 500):
+                    # 约束复核（搬过去可能超载/超电量）；载重口径同上：单趟判定
+                    capacity = float(dst.get('capacity_kg') or 500)
+                    if any(float(t.get('weight') or 0) > capacity for t in trial_dst):
                         continue
                     m_dst = _route_metrics(trial_dst, dst['node'], dist,
                                            dst['speed'], handling_seconds)
@@ -397,7 +404,7 @@ def plan_multi_agv(*, agvs, tasks, dist,
     baseline = _baseline_nearest(agvs=agvs, tasks=ordered, dist=dist,
                                  handling_seconds=handling_seconds)
     total = total_empty + total_loaded
-    return {
+    result = {
         'plans': plans,
         'makespan_s': round(makespan, 1),
         'total_empty_mm': total_empty,
@@ -413,6 +420,27 @@ def plan_multi_agv(*, agvs, tasks, dist,
         } if baseline else None,
         'unassigned': unassigned,
     }
+
+    # 上位替代：CP-SAT 分配 + 2-opt；只在比贪心更好时采用，避免退化
+    if solver == 'cpsat':
+        from .agv_optimization import optimize_assignment
+        alt = optimize_assignment(
+            agvs=agvs, tasks=ordered, dist=dist,
+            handling_seconds=handling_seconds,
+            battery_reserve=battery_reserve, full_range_mm=full_range_mm,
+            time_limit=time_limit,
+        )
+        if alt is not None:
+            old_key = (result['makespan_s'], result['total_empty_mm'])
+            new_key = (alt['makespan_s'], alt['total_empty_mm'])
+            if new_key < old_key:
+                alt['greedy_reference'] = {
+                    'makespan_s': result['makespan_s'],
+                    'total_empty_mm': result['total_empty_mm'],
+                    'algorithm': result['algorithm'],
+                }
+                return alt
+    return result
 
 
 def _ratio(before, after):

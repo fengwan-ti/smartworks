@@ -14,11 +14,15 @@ router.register('inspection-plans', views.InspectionPlanViewSet,
                 basename='inspection-plan')
 router.register('inspection-records', views.InspectionRecordViewSet,
                 basename='inspection-record')
+router.register('status-logs', views.EquipmentStatusLogViewSet, basename='status-log')
+router.register('oee-records', views.OeeRecordViewSet, basename='oee-record')
 
 urlpatterns = [
     # 工序类型字典（11 个值）
     path('step-types/', views.StepTypeView.as_view(), name='step-types'),
     # 监测页一屏拉全
     path('monitor/overview/', views.MonitorOverviewView.as_view(), name='monitor-overview'),
+    # OEE 看板汇总（逐设备 + 时间加权整体值）
+    path('oee/summary/', views.OeeSummaryView.as_view(), name='oee-summary'),
     path('', include(router.urls)),
 ]

@@ -1,19 +1,11 @@
 <template>
   <div class="sw-page">
     <div class="sw-card">
-      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch" @reset="onReset">
+      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch">
         <el-button type="primary" @click="openCreate">新增角色</el-button>
       </SearchForm>
 
-      <el-alert
-        type="info"
-        :closable="false"
-        show-icon
-        class="tip"
-        title="角色的作用是决定「谁能看到哪些菜单」。点每行的「分配菜单」改完即可生效，用户下次登录或刷新页面后菜单随之变化。"
-      />
-
-      <BaseTable :columns="columns" :rows="rows" :total="total" @change="onPageChange">
+      <BaseTable :columns="columns" :rows="rows" :total="total" :page="page" :page-size="pageSize" @change="onPageChange">
         <template #status="{ row }">
           <el-tag :type="row.is_active ? 'success' : 'info'" size="small" effect="light">
             {{ row.is_active ? '启用' : '停用' }}
@@ -52,7 +44,7 @@
     <!-- 分配菜单 -->
     <el-dialog v-model="assignVisible" :title="`分配菜单 · ${assignRole.name || ''}`" width="560px">
       <div class="assign-head">
-        <span class="dim">勾选该角色可以访问的菜单。父目录会自动跟着勾选。</span>
+        <span class="dim">菜单权限</span>
         <el-button link type="primary" @click="toggleAll">
           {{ allChecked ? '全不选' : '全选' }}
         </el-button>
@@ -164,11 +156,6 @@ function onSearch(params) {
   load()
 }
 
-function onReset() {
-  query.value = {}
-  page.value = 1
-  load()
-}
 
 function onPageChange({ page: p, pageSize: s }) {
   page.value = p
@@ -334,9 +321,6 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.tip {
-  margin: 4px 0 14px;
-}
 .assign-head {
   display: flex;
   justify-content: space-between;
@@ -345,12 +329,12 @@ onMounted(() => {
 }
 .assign-head .dim {
   font-size: 12px;
-  color: #6b7280;
+  color: var(--el-text-color-regular);
 }
 .assign-tree {
   max-height: 380px;
   overflow: auto;
-  border: 1px solid #eef1f5;
+  border: 1px solid var(--el-border-color-light);
   border-radius: 8px;
   padding: 8px;
 }

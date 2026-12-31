@@ -1,8 +1,8 @@
 <template>
   <div class="sw-page">
     <div class="sw-card">
-      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch" @reset="onReset" />
-      <BaseTable :columns="columns" :rows="rows" :total="total" @change="onPageChange">
+      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch" />
+      <BaseTable :columns="columns" :rows="rows" :total="total" :page="page" :page-size="pageSize" @change="onPageChange">
         <template #biz_type="{ row }">
           <el-tag size="small" :type="bizTypeMap[row.biz_type]?.type || 'info'">
             {{ bizTypeMap[row.biz_type]?.label || row.biz_type }}
@@ -75,9 +75,6 @@ function onSearch(params) {
   query.value = params
   page.value = 1
   load()
-}
-function onReset() {
-  query.value = {}
 }
 function onPageChange({ page: p, pageSize: s }) {
   page.value = p

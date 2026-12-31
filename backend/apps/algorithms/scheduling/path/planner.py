@@ -19,7 +19,7 @@ from .graph import (
 )
 
 
-def find_shortest_path(nodes, edges, start, end):
+def find_shortest_path(nodes, edges, start, end, algorithm='dijkstra'):
     """求 start 到 end 的最短路径。
 
     返回：
@@ -44,12 +44,21 @@ def find_shortest_path(nodes, edges, start, end):
     if end not in code_set:
         raise NodeNotFound(end)
 
+    if algorithm not in ('dijkstra', 'astar'):
+        raise ValueError('不支持的路径算法: %s' % algorithm)
+
     if start == end:
         return {'start': start, 'end': end, 'path': [start],
-                'distance': 0, 'hops': 1, 'algorithm': 'dijkstra'}
+                'distance': 0, 'hops': 1, 'algorithm': algorithm}
 
     adj = build_adjacency(nodes, edges)
-    dist, prev = dijkstra(adj, start)
+    if algorithm == 'astar':
+        from .graph import astar
+        coords = {n['code']: (float(n.get('x', 0)), float(n.get('y', 0)))
+                  for n in nodes}
+        dist, prev, _ = astar(adj, start, end, coords)
+    else:
+        dist, prev = dijkstra(adj, start)
     if dist[end] is None:
         raise UnreachableError(start, end)
 
@@ -74,7 +83,7 @@ def find_shortest_path(nodes, edges, start, end):
         'path': path,
         'distance': int(dist[end]),
         'hops': len(path),
-        'algorithm': 'dijkstra',
+        'algorithm': algorithm,
     }
 
 

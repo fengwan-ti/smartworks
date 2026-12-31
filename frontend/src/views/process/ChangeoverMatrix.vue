@@ -1,14 +1,13 @@
 <template>
-  <div class="mx-page">
+  <div class="sw-page">
     <el-card shadow="never" class="mx-card">
       <template #header>
         <div class="mx-head">
-          <div>
-            <div class="card-title">换型时间矩阵</div>
-            <div class="card-sub">
-              单位：分钟/次 · 行 = 前产品（from），列 = 后产品（to）· 有方向、不假设对称 ·
-              <span class="warn">当前全部为 estimated（D 复核前不改成实测）</span>
-            </div>
+          <div class="mx-summary">
+            <strong>{{ products.length }} 种产品 · {{ cells.length }} 个产品对</strong>
+            <el-tag v-for="entry in sources" :key="entry.value" size="small" :type="entry.type">
+              {{ entry.label }} {{ entry.count }}
+            </el-tag>
           </div>
           <div class="mx-actions">
             <el-button @click="openAdd">新增产品对</el-button>
@@ -21,7 +20,7 @@
       </template>
 
       <el-table v-loading="loading" :data="products" border size="default" class="mx-table">
-        <el-table-column prop="name" label="from \\ to" width="150" fixed>
+        <el-table-column prop="name" label="前产品 → 后产品" width="150" fixed>
           <template #default="{ row }">{{ row.name }}<div class="cell-sub">{{ row.code }}</div></template>
         </el-table-column>
         <el-table-column
@@ -44,10 +43,6 @@
         </el-table-column>
       </el-table>
 
-      <div class="legend">
-        <el-tag size="small" type="info">点击格子可修改分钟数</el-tag>
-        <span class="legend-text">共 {{ cells.length }} 个产品对；同族 15/18，跨族 45，涉及板类 55/50（见 03 文档）</span>
-      </div>
     </el-card>
 
     <el-dialog v-model="dialog" :title="editing ? '修改换型时间' : '新增产品对'" width="460px">
@@ -62,15 +57,12 @@
             <el-option v-for="p in products" :key="p.id" :label="`${p.code} ${p.name}`" :value="p.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="换型分钟">
+        <el-form-item label="换型时间 (分)">
           <el-input-number v-model="form.changeover_minutes" :min="0" :max="480" :step="1" />
         </el-form-item>
         <el-form-item label="数据来源">
           <el-select v-model="form.source" style="width: 100%">
-            <el-option label="估值 estimated" value="estimated" />
-            <el-option label="工艺标准 standard" value="standard" />
-            <el-option label="实测 measured" value="measured" />
-            <el-option label="导入 imported" value="imported" />
+            <el-option v-for="option in sourceOptions" :key="option.value" :label="option.label" :value="option.value" />
           </el-select>
         </el-form-item>
         <el-form-item label="备注">
@@ -86,7 +78,7 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   createChangeover, fetchChangeoverMatrix, importChangeovers, patchChangeover,
@@ -97,6 +89,15 @@ const saving = ref(false)
 const importing = ref(false)
 const products = ref([])
 const cells = ref([])
+const sourceOptions = [
+  { value: 'estimated', label: '估算', type: 'warning' },
+  { value: 'standard', label: '工艺标准', type: 'primary' },
+  { value: 'measured', label: '实测', type: 'success' },
+  { value: 'imported', label: '导入', type: 'info' }
+]
+const sources = computed(() => sourceOptions.map(option => ({
+  ...option, count: cells.value.filter(cell => cell.source === option.value).length
+})).filter(option => option.count))
 const dialog = ref(false)
 const editing = ref(false)
 const form = reactive({ id: null, from_product: null, to_product: null, changeover_minutes: 15, source: 'estimated', remark: '' })
@@ -130,7 +131,7 @@ function openAdd() {
 
 function openEdit(from, to) {
   const existing = cellMap.value[key(from.id, to.id)]
-  editing.value = true
+  editing.value = Boolean(existing)
   Object.assign(form, {
     id: existing ? existing.id : null,
     from_product: from.id,
@@ -149,6 +150,8 @@ async function submit() {
   try {
     const payload = { from_product: form.from_product, to_product: form.to_product, changeover_minutes: form.changeover_minutes, source: form.source, remark: form.remark }
     if (form.id) {
+      // 矩阵没有返回备注，编辑用时不能覆盖原备注。
+      if (!payload.remark) delete payload.remark
       await patchChangeover(form.id, payload)
     } else {
       await createChangeover(payload)
@@ -163,7 +166,7 @@ async function doImport({ file }) {
   importing.value = true
   try {
     const result = await importChangeovers(file)
-    ElMessage.success(`导入完成：新建 ${result.created}，更新 ${result.updated}，失败 ${result.failed.length}`)
+    ElMessage.success(`新建 ${result.created}，更新 ${result.updated}，失败 ${result.failed.length}`)
     await load()
   } finally { importing.value = false }
 }
@@ -172,15 +175,10 @@ onMounted(load)
 </script>
 
 <style scoped>
-.mx-page { padding: 14px; }
-.mx-head { display: flex; justify-content: space-between; align-items: flex-start; }
-.card-title { font-weight: 600; color: var(--sw-primary); }
-.card-sub { font-size: 12px; color: #8a8f99; margin-top: 4px; }
-.warn { color: #e6a23c; }
-.mx-actions { display: flex; gap: 8px; align-items: center; }
-.mx-table { margin-top: 8px; }
-.cell-sub { font-size: 11px; color: #a0a4ad; }
-.diag { color: #c0c4cc; }
-.legend { margin-top: 12px; display: flex; gap: 10px; align-items: center; }
-.legend-text { font-size: 12px; color: #8a8f99; }
+.mx-head, .mx-summary, .mx-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.mx-head { justify-content: space-between; }
+.mx-summary strong { color: var(--sw-primary); font-size: 14px; }
+.cell-sub { font-size: 12px; color: var(--el-text-color-secondary); }
+.diag { color: var(--el-text-color-placeholder); }
+.mx-table :deep(.el-link) { font-variant-numeric: tabular-nums; }
 </style>

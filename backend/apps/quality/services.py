@@ -8,6 +8,7 @@
 """
 from decimal import Decimal
 
+from django.db.models.functions import Length
 from django.utils import timezone
 
 from apps.core.exceptions import BizError
@@ -17,10 +18,14 @@ from apps.quality.models import Inspection, Measurement, StandardItem
 FINAL_STATUSES = ('passed', 'failed', 'concession')
 
 
-def _gen_code(model):
-    today = timezone.localdate().strftime('%Y%m%d')
-    last_id = model.objects.filter(code__startswith=f'JY{today}').count() + 1
-    return f'JY{today}{last_id:04d}'
+def gen_inspection_code():
+    """沿用当日最大流水号，避免删除早期单据后重复编号。"""
+    prefix = timezone.localdate().strftime('JY%Y%m%d')
+    last = (Inspection.objects.filter(code__regex=rf'^{prefix}[0-9]+$')
+            .order_by(Length('code').desc(), '-code')
+            .values_list('code', flat=True).first())
+    sequence = int(last[len(prefix):]) + 1 if last else 1
+    return f'{prefix}{sequence:04d}'
 
 
 def submit_inspection(inspection, data, user=None):

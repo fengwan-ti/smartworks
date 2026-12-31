@@ -1,11 +1,11 @@
 <template>
   <div class="sw-page">
     <div class="sw-card">
-      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch" @reset="onReset">
+      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch">
         <el-button type="primary" @click="openCreate">新增用户</el-button>
       </SearchForm>
 
-      <BaseTable :columns="columns" :rows="rows" :total="total" @change="onPageChange">
+      <BaseTable :columns="columns" :rows="rows" :total="total" :page="page" :page-size="pageSize" @change="onPageChange">
         <template #roles="{ row }">
           <el-tag v-for="r in row.role_names" :key="r" size="small" class="tag" effect="light">
             {{ r }}
@@ -168,11 +168,6 @@ function onSearch(params) {
   load()
 }
 
-function onReset() {
-  query.value = {}
-  page.value = 1
-  load()
-}
 
 function onPageChange({ page: p, pageSize: s }) {
   page.value = p
@@ -286,6 +281,6 @@ onMounted(async () => {
   margin-right: 4px;
 }
 .dim {
-  color: #9aa7b4;
+  color: var(--el-text-color-secondary);
 }
 </style>

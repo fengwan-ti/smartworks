@@ -109,6 +109,9 @@ class TransportTaskSerializer(serializers.ModelSerializer):
     to_node_code = serializers.CharField(source='to_node.code', read_only=True)
     agv_code = serializers.CharField(source='agv.code', read_only=True, default='')
     duration_minutes = serializers.SerializerMethodField()
+    # 装卸停留：与调度代价函数同一个常量（scheduling.DEFAULT_HANDLING_SECONDS），
+    # 地图动画要用它把「车停在工位装卸」的时间也放进去，不能前端另写一个数。
+    handling_seconds = serializers.SerializerMethodField()
 
     class Meta:
         model = TransportTask
@@ -120,12 +123,17 @@ class TransportTaskSerializer(serializers.ModelSerializer):
             'ref_type', 'ref_type_label', 'ref_doc', 'ref_seq', 'ref_operation_id',
             'agv', 'agv_code', 'distance_mm', 'empty_distance_mm',
             'plan_start', 'plan_end', 'started_at', 'finished_at',
-            'duration_minutes', 'remark', 'created_at', 'updated_at',
+            'duration_minutes', 'handling_seconds', 'remark', 'created_at', 'updated_at',
         )
         read_only_fields = (
             'code', 'status', 'agv', 'distance_mm', 'empty_distance_mm',
             'started_at', 'finished_at', 'created_at', 'updated_at',
         )
+
+    def get_handling_seconds(self, obj):
+        from apps.logistics.scheduling import DEFAULT_HANDLING_SECONDS
+
+        return DEFAULT_HANDLING_SECONDS
 
     def get_duration_minutes(self, obj):
         """实际耗时。只在开始之后才有意义，没开始就返回 None（不是 0）。"""
@@ -213,10 +221,10 @@ class ScheduleRequestSerializer(serializers.Serializer):
     为什么不拆两个接口：两者的输入完全一样，拆开只会让前端多写一个函数。
     """
     agv_codes = serializers.ListField(
-        child=serializers.CharField(), required=False, default=list,
+        child=serializers.CharField(), required=False, default=list, allow_null=True,
     )
     task_codes = serializers.ListField(
-        child=serializers.CharField(), required=False, default=list,
+        child=serializers.CharField(), required=False, default=list, allow_null=True,
     )
     limit = serializers.IntegerField(required=False, default=50, min_value=1, max_value=200)
     apply = serializers.BooleanField(required=False, default=False)

@@ -1,15 +1,28 @@
 <template>
-  <el-container class="layout">
-    <el-aside width="210px" class="layout-aside">
-      <div class="layout-logo">SmartWorks</div>
+  <el-container class="layout" @keydown.esc="navOpen = false">
+    <button v-if="navOpen" class="nav-scrim" type="button" aria-label="关闭菜单" @click="navOpen = false" />
+    <el-aside id="main-nav" width="208px" class="layout-aside" :class="{ open: navOpen }">
+      <router-link class="layout-logo" to="/dashboard">
+        <svg v-if="forgeTheme" width="34" height="34" viewBox="-20 -20 40 40" aria-hidden="true">
+          <g fill="currentColor">
+            <path v-for="i in 12" :key="i" :transform="'rotate('+ i * 30 +')'" d="M-3-13 -2-19 2-19 3-13Z"/>
+            <circle r="14" fill="none" stroke="currentColor" stroke-width="4"/>
+            <path fill-rule="evenodd" d="M0-10 9-5V5L0 10 -9 5V-5Z M0-5 4-2V2L0 5 -4 2V-2Z"/>
+          </g>
+        </svg>
+        SmartWorks
+      </router-link>
       <el-menu
         :default-active="route.path"
         router
-        background-color="#1f3864"
-        text-color="#c9d3e6"
-        active-text-color="#ffffff"
+        unique-opened
+        @select="navOpen = false"
+        :background-color="forgeTheme ? '#152024' : '#1f3864'"
+        :text-color="forgeTheme ? '#c3ccc7' : '#c9d3e6'"
+        :active-text-color="forgeTheme ? '#ffcf83' : '#ffffff'"
       >
-        <template v-for="item in menus" :key="item.code">
+        <template v-for="({ item, heading }) in menus" :key="item.code">
+          <li v-if="heading" class="nav-heading" role="presentation">{{ heading }}</li>
           <el-sub-menu v-if="item.children && item.children.length" :index="item.code">
             <template #title>
               <el-icon v-if="item.icon"><component :is="item.icon" /></el-icon>
@@ -33,7 +46,25 @@
 
     <el-container>
       <el-header class="layout-header">
-        <span class="layout-title">{{ route.meta.title || '' }}</span>
+        <button type="button" class="nav-toggle" aria-label="导航菜单" aria-controls="main-nav"
+          :aria-expanded="navOpen" @click="navOpen = !navOpen">
+          <el-icon><Fold v-if="navOpen" /><Expand v-else /></el-icon>
+        </button>
+        <span class="layout-title">
+          <span v-if="parentName" class="nav-parent">{{ parentName }} <span aria-hidden="true">/</span></span>
+          {{ route.meta.title || '' }}
+        </span>
+        <div class="layout-tools">
+          <label class="motion-pref">
+            <span>{{ systemReduced ? '系统减动' : '界面动效' }}</span>
+            <el-switch size="small" :model-value="!reducedMotion" :disabled="systemReduced"
+              aria-label="界面动效" @change="setMotion" />
+          </label>
+          <button type="button" class="theme-toggle" :aria-label="forgeTheme ? '经典浅色' : '机械朋克'" @click="toggleTheme">
+            <el-icon><Sunny v-if="forgeTheme" /><Setting v-else /></el-icon>
+            <span>{{ forgeTheme ? '经典浅色' : '机械朋克' }}</span>
+          </button>
+        </div>
         <el-dropdown @command="onCommand">
           <span class="layout-user">
             <AvatarView
@@ -43,7 +74,7 @@
               :size="26"
               class="layout-avatar"
             />
-            {{ userStore.displayName }}
+            <span class="user-name">{{ userStore.displayName }}</span>
             <el-icon><ArrowDown /></el-icon>
           </span>
           <template #dropdown>
@@ -55,7 +86,7 @@
         </el-dropdown>
       </el-header>
 
-      <el-main class="layout-main">
+      <el-main ref="main" class="layout-main">
         <router-view />
       </el-main>
     </el-container>
@@ -63,18 +94,44 @@
 </template>
 
 <script setup>
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/store/user'
 import AvatarView from '@/components/AvatarView.vue'
+import { forgeTheme, reducedMotion, setMotion, systemReduced, toggleTheme } from '@/composables/useMotion'
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 
-// 菜单完全由后端驱动：加岗位只改数据库，不改前端
-const menus = computed(() => userStore.menus)
+const main = ref()
+const navOpen = ref(false)
+const groups = [
+  ['生产作业', ['order', 'planning', 'production', 'quality']],
+  ['车间保障', ['inventory', 'logistics', 'equipment']],
+  ['基础配置', ['masterdata', 'process', 'system']]
+]
+const order = ['dashboard', ...groups.flatMap(([, keys]) => keys)]
+// 只排列当前账号已有的目录，保留后端动态菜单与自定义项目。
+const menus = computed(() => {
+  const entries = userStore.menus.map(item => {
+    const key = (item.children?.[0]?.path || item.path || '').split('/').filter(Boolean)[0]
+    const rank = order.indexOf(key)
+    const section = groups.find(([, keys]) => keys.includes(key))?.[0]
+    return { item, section, rank: rank < 0 ? order.length : rank }
+  }).sort((a, b) => a.rank - b.rank)
+  return entries.map(({ item, section }, i) => ({
+    item,
+    heading: section && section !== entries[i - 1]?.section ? section : ''
+  }))
+})
+const parentName = computed(() => userStore.menus.find(menu =>
+  menu.children?.some(child => child.path === route.path))?.name)
+watch(() => route.path, () => {
+  navOpen.value = false
+  main.value?.$el?.scrollTo(0, 0)
+}, { flush: 'post' })
 
 onMounted(async () => {
   if (!userStore.user) {
@@ -105,8 +162,36 @@ async function onCommand(command) {
 .layout-aside {
   background: #1f3864;
   overflow-y: auto;
+  overflow-x: hidden;
 }
+.nav-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 17px 16px 8px;
+  color: var(--subtle, #c9d3e6);
+  font-size: 11px;
+  letter-spacing: 2px;
+}
+.nav-heading::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--edge, #49608a);
+}
+.nav-parent {
+  color: var(--subtle, #64748b);
+  font-weight: 400;
+  font-size: 13px;
+}
+.nav-parent span { margin: 0 11px; opacity: .65; }
+.nav-toggle, .nav-scrim { display: none; }
 .layout-logo {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #1f3864;
+  text-decoration: none;
+  gap: 10px;
   height: 56px;
   color: #fff;
   font-size: 17px;
@@ -128,6 +213,62 @@ async function onCommand(command) {
   font-size: 15px;
   font-weight: 600;
   color: var(--sw-primary);
+}
+.layout-tools, .motion-pref, .theme-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.layout-tools {
+  margin-left: auto;
+  margin-right: 20px;
+  gap: 18px;
+  color: #52667c;
+}
+.theme-toggle {
+  background: transparent;
+  color: inherit;
+  border: 1px solid #ccd4dd;
+  border-radius: 4px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.theme-toggle:hover { color: #197c88; }
+@media (max-width: 940px) {
+  .layout-aside {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 101;
+    display: none;
+  }
+  .layout-aside.open { display: block; }
+  .nav-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    border: none;
+    background: #091013a8;
+  }
+  .nav-toggle {
+    display: inline-flex;
+    padding: 7px;
+    margin-right: 4px;
+    font-size: 20px;
+    color: var(--sw-primary);
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .nav-parent { display: none; }
+}
+@media (max-width: 630px) {
+  .motion-pref span, .theme-toggle span, .user-name { display: none; }
+  .layout-tools { gap: 6px; margin-right: 8px; }
+  .layout-header { padding-inline: 7px; }
+  .layout-title { white-space: nowrap; }
 }
 .layout-avatar {
   margin-right: 6px;

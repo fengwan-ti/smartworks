@@ -4,6 +4,12 @@
  */
 import request from '@/utils/request'
 
+export const inspectionTypes = [
+  { value: 'IQC', label: '来料检验' },
+  { value: 'IPQC', label: '过程检验' },
+  { value: 'FQC', label: '成品检验' }
+]
+
 // ---------------- 检验标准 ----------------
 export function listStandards(params) {
   return request.get('/quality/standards/', { params })
@@ -15,10 +21,10 @@ export function updateStandard(id, data) {
   return request.patch(`/quality/standards/${id}/`, data)
 }
 export function listStandardItems(id, params) {
-  return request.get(`/quality/standards/${id}/items/`, { params })
+  return listAllStandardItems({ ...params, standard: id })
 }
 export function createStandardItem(id, data) {
-  return request.post(`/quality/standards/${id}/items/`, data)
+  return request.post('/quality/standard-items/', { ...data, standard: id })
 }
 export function listAllStandardItems(params) {
   return request.get('/quality/standard-items/', { params })
@@ -34,11 +40,8 @@ export function listInspections(params) {
 export function createInspection(data) {
   return request.post('/quality/inspections/', data)
 }
-export function startInspection(id) {
-  return request.post(`/quality/inspections/${id}/start/`)
-}
 export function submitInspection(id, data) {
-  // {qualified_qty, defect_qty, concession_reason?} -> 状态机判定 passed/failed/concession
+  // 待检和检验中均通过此入口提交人工填写的 result。
   return request.post(`/quality/inspections/${id}/submit/`, data)
 }
 
@@ -50,7 +53,7 @@ export function createMeasurement(data) {
   return request.post('/quality/measurements/', data)
 }
 export function getSpc(params) {
-  // {inspection 或 standard_item, ...} -> {ucl, lcl, cl, cp, cpk, points}
+  // {item_id, from?, to?} -> {ucl, lcl, mean, cp, cpk, values, ...}
   return request.get('/quality/spc/', { params })
 }
 export function listDefects(params) {

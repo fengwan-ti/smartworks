@@ -5,12 +5,10 @@
       <div class="sw-metric" :class="{ 'sw-metric--warn': stats.open_alarms > 0 }">
         <div class="sw-metric__label">未关闭告警</div>
         <div class="sw-metric__value">{{ stats.open_alarms }}<span class="sw-metric__unit">条</span></div>
-        <div class="sw-metric__foot">含已确认未关闭</div>
       </div>
       <div class="sw-metric" :class="{ 'sw-metric--danger': stats.critical_alarms > 0 }">
         <div class="sw-metric__label">严重告警</div>
         <div class="sw-metric__value">{{ stats.critical_alarms }}<span class="sw-metric__unit">条</span></div>
-        <div class="sw-metric__foot">critical 等级未关闭</div>
       </div>
       <div class="sw-metric">
         <div class="sw-metric__label">未完成维修工单</div>
@@ -20,29 +18,21 @@
       <div class="sw-metric">
         <div class="sw-metric__label">平均停机 MTTR</div>
         <div class="sw-metric__value">{{ stats.mttr_minutes }}<span class="sw-metric__unit">分钟</span></div>
-        <div class="sw-metric__foot">只统计已完修工单</div>
       </div>
     </div>
 
     <div class="sw-card">
-      <div class="sw-toolbar">
-        <el-button type="primary" :loading="scanning" @click="onScan">扫描阈值告警</el-button>
-        <el-button @click="reportVisible = true">人工上报</el-button>
-        <el-button :loading="loading" @click="load">刷新</el-button>
-        <span class="sw-sub" style="margin-left: auto; align-self: center">
-          阈值来源 services.ALARM_RULES：振动 1.8/2.4、温度 55/65、电流 11/13（左警告右严重），
-          同类 60 分钟内不重复报
-        </span>
-      </div>
-
       <SearchForm
         :fields="searchFields"
         :loading="loading"
         @search="onSearch"
-        @reset="onReset"
-      />
+      >
+        <el-button :loading="loading" @click="refreshAll">刷新</el-button>
+        <el-button :loading="scanning" @click="onScan">扫描告警</el-button>
+        <el-button type="primary" @click="reportVisible = true">人工上报</el-button>
+      </SearchForm>
 
-      <BaseTable :columns="columns" :rows="rows" :total="total" @change="onPageChange">
+      <BaseTable :columns="columns" :rows="rows" :total="total" :page="page" :page-size="pageSize" @change="onPageChange">
         <template #level="{ row }">
           <el-tag :type="levelTag(row.level)" size="small" effect="dark">
             {{ row.level_label }}
@@ -96,7 +86,7 @@
         </el-form-item>
         <el-form-item label="描述" prop="message">
           <el-input v-model="report.message" type="textarea" :rows="3"
-                    placeholder="现场看到什么就写什么，例如：主轴异响、转速不稳" />
+                    placeholder="告警描述" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -195,15 +185,17 @@ const searchFields = ref([
 ])
 
 const columns = [
-  { prop: 'code', label: '告警编号', width: 150 },
-  { prop: 'equipment_code', label: '设备', width: 110 },
-  { prop: 'level', label: '等级', width: 90, slot: 'level' },
-  { prop: 'channel_label', label: '通道', width: 100 },
-  { prop: 'metric', label: '触发值/阈值', width: 130, slot: 'metric' },
-  { prop: 'message', label: '描述', minWidth: 200 },
-  { prop: 'occurred_at', label: '发生时间', width: 160, slot: 'occurred' },
-  { prop: 'status', label: '状态', width: 100, slot: 'status' },
-  { prop: 'actions', label: '操作', width: 170, slot: 'actions' }
+  // 告警编号固定 AL-YYYYMMDD-0001 共 16 位，150 宽在 1440 屏上会被压成省略号，
+  // 而编号是现场报修要念的那串字符，不能截断
+  { prop: 'code', label: '告警编号', width: 176, fixed: 'left' },
+  { prop: 'equipment_code', label: '设备', width: 112 },
+  { prop: 'level', label: '等级', width: 88, slot: 'level' },
+  { prop: 'channel_label', label: '通道', width: 122 },
+  { prop: 'metric', label: '触发值/阈值', width: 146, slot: 'metric' },
+  { prop: 'message', label: '描述', minWidth: 220 },
+  { prop: 'occurred_at', label: '发生时间', width: 168, slot: 'occurred' },
+  { prop: 'status', label: '状态', width: 96, slot: 'status', fixed: 'right' },
+  { prop: 'actions', label: '操作', width: 200, slot: 'actions', fixed: 'right' }
 ]
 
 const reportVisible = ref(false)
@@ -266,16 +258,15 @@ function onSearch(params) {
   load()
 }
 
-function onReset() {
-  query.value = {}
-  page.value = 1
-  load()
-}
 
 function onPageChange({ page: p, pageSize: s }) {
   page.value = p
   pageSize.value = s
   load()
+}
+
+function refreshAll() {
+  return Promise.all([load(), loadStats()])
 }
 
 async function onScan() {
@@ -287,13 +278,13 @@ async function onScan() {
       const tickets = (result.triggered || []).filter((r) => r.maintenance_code).length
       ElMessage.success(
         tickets
-          ? `扫出 ${created} 条新告警，自动开维修工单 ${tickets} 张`
-          : `扫出 ${created} 条新告警`
+          ? `新增 ${created} 条告警，生成维修工单 ${tickets} 张`
+          : `新增 ${created} 条告警`
       )
     } else {
-      ElMessage.info('读数都在阈值内，没有新告警')
+      ElMessage.info('无新增告警')
     }
-    await Promise.all([load(), loadStats()])
+    await refreshAll()
   } catch (e) {
     // request.js 已提示
   } finally {
@@ -310,7 +301,7 @@ async function onReport() {
     ElMessage.success('已上报')
     reportVisible.value = false
     Object.assign(report, { equipment: null, level: 'warning', message: '' })
-    await Promise.all([load(), loadStats()])
+    await refreshAll()
   } catch (e) {
     // 已提示
   } finally {
@@ -322,7 +313,7 @@ async function onAck(row) {
   try {
     await ackAlarm(row.id)
     ElMessage.success('已确认')
-    await Promise.all([load(), loadStats()])
+    await refreshAll()
   } catch (e) {
     // 已提示
   }
@@ -331,12 +322,12 @@ async function onAck(row) {
 async function onClose(row) {
   // 关闭要写一句原因：误报率、规则质量都靠这句话统计
   const { value } = await ElMessageBox.prompt(
-    '关闭代表这事结束了。若属于误报，写一句原因便于后续调阈值。',
+    '关闭原因',
     '关闭告警',
     {
       confirmButtonText: '关闭',
       cancelButtonText: '取消',
-      inputPlaceholder: '如：误报，传感器抖动',
+      inputPlaceholder: '处理结果或误报原因',
       inputValue: ''
     }
   ).catch(() => ({ value: undefined }))
@@ -344,7 +335,7 @@ async function onClose(row) {
   try {
     await closeAlarm(row.id, { remark: value })
     ElMessage.success('已关闭')
-    await Promise.all([load(), loadStats()])
+    await refreshAll()
   } catch (e) {
     // 已提示
   }

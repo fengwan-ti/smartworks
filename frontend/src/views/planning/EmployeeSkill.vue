@@ -1,21 +1,12 @@
 <template>
   <div class="sw-page">
     <div class="sw-card">
-      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch" @reset="onReset">
-        <el-button type="primary" @click="openCreate">新增技能</el-button>
-      </SearchForm>
-
-      <el-alert
-        type="info"
-        :closable="false"
-        show-icon
-        class="tip"
-        title="技能矩阵是「按工序找合格的人」的依据。B 的排产派工校验调用 /planning/employee-skills/qualified/?step_type=xxx 来确认这个工位有没有人能干。"
-      />
-
       <el-tabs v-model="tab">
         <el-tab-pane label="技能明细" name="list">
-          <BaseTable :columns="columns" :rows="rows" :total="total" @change="onPageChange">
+          <SearchForm :fields="searchFields" :loading="loading" @search="onSearch">
+            <el-button type="primary" @click="openCreate">新增技能</el-button>
+          </SearchForm>
+          <BaseTable :columns="columns" :rows="rows" :total="total" :page="page" :page-size="pageSize" @change="onPageChange">
             <template #level="{ row }">
               <el-tag :type="levelTag(row.level)" size="small" effect="light">
                 {{ row.level_label }}
@@ -34,6 +25,12 @@
         </el-tab-pane>
 
         <el-tab-pane label="技能矩阵" name="matrix">
+          <div class="mx-legend">
+            <span><i class="cell junior">初</i>初级</span>
+            <span><i class="cell mid">中</i>中级</span>
+            <span><i class="cell senior">高</i>高级</span>
+            <el-button type="primary" @click="openCreate">新增技能</el-button>
+          </div>
           <div class="mx-wrap">
             <table class="mx">
               <thead>
@@ -54,20 +51,11 @@
                 </tr>
                 <tr v-if="!matrix.users.length">
                   <td :colspan="matrix.step_types.length + 1" class="empty-row">
-                    还没有任何技能记录，点右上「新增技能」开始录入
+                    暂无技能记录
                   </td>
                 </tr>
               </tbody>
             </table>
-          </div>
-          <div class="mx-legend">
-            <span><i class="cell junior">初</i>初级</span>
-            <span><i class="cell mid">中</i>中级</span>
-            <span><i class="cell senior">高</i>高级</span>
-          </div>
-          <div class="mx-note">
-            矩阵由 <code>GET /planning/employee-skills/matrix/</code> 返回，等级排序逻辑在后端，
-            与「按工序找合格人员」用同一套口径，避免两处判断不一致。
           </div>
         </el-tab-pane>
       </el-tabs>
@@ -209,11 +197,6 @@ function onSearch(params) {
   page.value = 1
   load()
 }
-function onReset() {
-  query.value = {}
-  page.value = 1
-  load()
-}
 function onPageChange({ page: p, pageSize: s }) {
   page.value = p
   pageSize.value = s
@@ -325,13 +308,10 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.tip {
-  margin: 4px 0 10px;
-}
 .mx-wrap {
   overflow: auto;
-  max-height: 460px;
-  border: 1px solid #eef1f5;
+  max-height: 65vh;
+  border: 1px solid var(--el-border-color-lighter);
   border-radius: 8px;
 }
 .mx {
@@ -341,14 +321,14 @@ onMounted(async () => {
 }
 .mx th,
 .mx td {
-  border: 1px solid #eef1f5;
-  padding: 6px 8px;
+  border: 1px solid var(--el-border-color-lighter);
+  padding: 10px 8px;
   text-align: center;
   white-space: nowrap;
 }
 .mx thead th {
-  background: #162e58;
-  color: #fff;
+  background: var(--el-fill-color-light);
+  color: var(--sw-primary);
   font-weight: 600;
   position: sticky;
   top: 0;
@@ -357,10 +337,10 @@ onMounted(async () => {
 .mx .sticky {
   position: sticky;
   left: 0;
-  background: #f7f9fb;
+  background: var(--el-fill-color-light);
   text-align: left;
   font-weight: 600;
-  color: #162e58;
+  color: var(--el-text-color-primary);
   z-index: 1;
 }
 .cell {
@@ -371,44 +351,40 @@ onMounted(async () => {
   font-weight: 600;
 }
 .cell.junior {
-  background: #e8eef5;
-  color: #4a5a70;
+  background: var(--el-color-info-light-9);
+  color: var(--el-text-color-regular);
 }
 .cell.mid {
-  background: #fdf0e2;
-  color: #b3651c;
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning-dark-2);
 }
 .cell.senior {
-  background: #e3f6ec;
-  color: #1e7a4c;
+  background: var(--el-color-success-light-9);
+  color: var(--el-color-success-dark-2);
 }
 .cell.empty {
-  color: #c7d0da;
+  color: var(--el-text-color-placeholder);
 }
 .empty-row {
-  color: #9aa7b4;
+  color: var(--el-text-color-secondary);
   padding: 22px;
 }
 .mx-legend {
   display: flex;
   gap: 18px;
-  margin-top: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
   font-size: 12px;
-  color: #6b7280;
+  color: var(--el-text-color-secondary);
 }
 .mx-legend i {
   margin-right: 6px;
   font-style: normal;
 }
-.mx-note {
-  margin-top: 8px;
-  font-size: 12px;
-  color: #9aa7b4;
-  line-height: 1.7;
-}
-.mx-note code {
-  background: #f2f5f9;
-  padding: 1px 5px;
-  border-radius: 4px;
-}
+.mx-legend .el-button { margin-left: auto; }
+.mx thead .sticky { z-index: 3; }
+.mx tr:hover td { background-color: var(--el-fill-color-light); }
+html.dark .cell.mid { color: var(--brass); }
+html.dark .cell.senior { color: var(--mint); }
 </style>

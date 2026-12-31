@@ -530,9 +530,9 @@ md_workstation.agv_load_point → lg_road_node.code（必须是 type=dock）
 
 ---
 
-## 2.13 equipment 新增（D 交付，W7，待随 PR #3 合并）
+## 2.13 equipment 新增（D 交付，W7，PR #3）
 
-来源：D 的《接口与表变更清单-W7.md》，这里照抄口径，不改字段名。
+以下字段对应 `dw3` 中的设备接口实现。表格列出完整请求路径，示例省略路径前缀 `/api/v1/equipment`，返回内容展示响应中的 `data`。
 
 | 方法 | 路径 | 用途 | 错误码 |
 |---|---|---|---|
@@ -554,14 +554,29 @@ md_workstation.agv_load_point → lg_road_node.code（必须是 type=dock）
 `GET /oee/summary/?stat_date=2026-11-30&days=7` 返回结构：
 
 ```json
-{ "stat_date": "2026-11-30", "days": 7,
-  "overall": { "availability": 0.898, "performance": 0.765, "quality": 0.948,
-               "oee": 0.652, "planned_minutes": 20160, "run_minutes": 18105 },
-  "rows": [ { "equipment_code": "EQ-CNC", "equipment_name": "数控车床",
-              "oee": 0.772, "availability": 0.91, "performance": 0.85,
-              "quality": 0.99, "planned_minutes": 2880,
-              "output_qty": 960, "good_qty": 950 } ] }
+{
+  "date_from": "2026-11-24", "date_to": "2026-11-30",
+  "overall_oee": 0.8, "equipment_count": 1, "performance_over_1_count": 1,
+  "rows": [{
+    "equipment_id": 1, "equipment_code": "EQ-CNC-01", "equipment_name": "1#数控车床",
+    "stat_date": "2026-11-30", "planned_minutes": 75, "run_minutes": 60,
+    "setup_minutes": 5, "down_minutes": 0, "idle_minutes": 10,
+    "output_qty": 25, "good_qty": 20,
+    "availability": 0.8, "performance": 1.25, "quality": 0.8, "oee": 0.8,
+    "qty_source": "MEASURED_BY_OPERATION", "qty_source_label": "实测（报工→工序设备）",
+    "performance_over_1": true, "warnings": ["PERFORMANCE_OVER_1"]
+  }]
+}
 ```
+
+### 2026-12-26 第二批复核（D-3 / D-4 / D-5）
+
+| 变更 | 内容 |
+|---|---|
+| OEE 产量归集 | 只读取有效、正常报工。按本地完工日统计，未填 `end_time` 时按 `created_at` 所在日统计。用 `(work_order_id, operation_seq)` 匹配 `pl_work_order_operation.equipment_id`。不占设备的工序跳过。缺少工单、工序或设备映射时按工序能力和运行分钟分摊。无工单的 `DEMO-OEE-` 演示报工只供对应设备在无业务产量时使用。 |
+| `oee-records` / `oee/summary` 新增字段 | `qty_source`（`MEASURED_BY_OPERATION` / `ALLOCATED_BY_STEP_TYPE` / `MIXED_MEASURED_AND_ALLOCATED` / `DEMO_SEED` / `MANUAL` / `NO_REPORT` / `NO_OUTPUT`）、`qty_source_label`、`performance_over_1`（bool）、`warnings`（`NO_PLAN` / `NO_RUN` / `NO_CAPACITY` / `GOOD_EXCEEDS_OUTPUT` / `PERFORMANCE_OVER_1`）；summary 顶层多 `performance_over_1_count` |
+| 性能告警 | `performance_over_1_count` 是超限的设备日记录数。页面按设备去重，另列记录数及日期。原始产量超过理论产量即告警，保留实际 P。没有设备能力且没有产出时，来源可为 `NO_CAPABILITY`。 |
+| `transport-tasks` 新增字段 | `handling_seconds` 只读，取 `scheduling.DEFAULT_HANDLING_SECONDS`，当前每趟 120 秒。单单派车的 `estimated_seconds` 和多车回放均计空驶、载货行驶与一次装卸。地图先放执行中的任务，再按下发计划时间回放，未排时的任务按优先级和编号排列。 |
 
 ### 三条口径决定（答辩会被问）
 
@@ -569,7 +584,7 @@ md_workstation.agv_load_point → lg_road_node.code（必须是 type=dock）
 |---|---|
 | `off` 算不算计划时间 | **不算**。算了会让全厂 OEE 随订单饱满度漂移 |
 | `planned=0` 时返回什么 | **返回 0**，不返回 100%。没生产就没有 OEE，不能让它满分污染加权 |
-| 性能率 P 能超过 100% 吗 | **能**，且**只告警不截断**。超过就是数据错（产量归错设备/理想产能填小），截断会把错藏起来 |
+| 性能率 P 能超过 100% 吗 | **能**，且**只告警不截断**。请核对设备归属、运行时长和理想产能。 |
 
 ---
 

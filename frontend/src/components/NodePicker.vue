@@ -8,12 +8,12 @@
     popper-class="np-popper"
   >
     <template #reference>
-      <div :class="['np-trigger', { 'is-empty': !current }]">
+      <button type="button" :class="['np-trigger', { 'is-empty': !current }]" :aria-expanded="visible">
         <span v-if="current" class="np-code">{{ current.code }}</span>
         <span v-if="current" class="np-name">{{ current.name }}</span>
         <span v-else class="np-ph">{{ placeholder }}</span>
         <span class="np-arrow">▾</span>
-      </div>
+      </button>
     </template>
 
     <div class="np-panel">
@@ -25,21 +25,24 @@
         class="np-search"
       />
       <div class="np-list" @mouseleave="emitHover('')">
-        <div
+        <button
+          type="button"
           v-for="n in filtered"
           :key="n.code"
           :class="['np-item', { 'is-active': n.code === modelValue }]"
           @mouseenter="emitHover(n.code)"
+          @focus="emitHover(n.code)"
+          @blur="emitHover('')"
           @click="pick(n.code)"
         >
           <span class="np-code">{{ n.code }}</span>
           <span class="np-name">{{ n.name }}</span>
           <span :class="['np-type', n.node_type]">{{ typeLabel(n.node_type) }}</span>
-        </div>
+        </button>
         <div v-if="!filtered.length" class="np-empty">没有匹配的节点</div>
       </div>
       <div class="np-foot">
-        共 {{ options.length }} 个节点　·　鼠标移到某一行，左侧图上对应节点会放大
+        {{ filtered.length }} / {{ options.length }} 个节点
       </div>
     </div>
   </el-popover>
@@ -105,34 +108,35 @@ function pick(code) {
 
 <style scoped>
 .np-trigger {
+  text-align: left;
   display: inline-flex;
   align-items: center;
   gap: 8px;
   min-width: 240px;
   height: 32px;
   padding: 0 10px;
-  border: 1px solid #dcdfe6;
+  border: 1px solid var(--el-border-color);
   border-radius: 6px;
-  background: #fff;
+  background: var(--well, #fff);
   cursor: pointer;
   transition: border-color 0.15s;
 }
 .np-trigger:hover {
-  border-color: #0f9da8;
+  border-color: var(--el-color-primary);
 }
 .np-trigger.is-empty .np-ph {
-  color: #a8abb2;
+  color: var(--el-text-color-placeholder);
 }
 .np-code {
   font-family: Consolas, Monaco, monospace;
   font-weight: 700;
-  color: #162e58;
+  color: var(--sw-primary);
   flex: 0 0 auto;
 }
 .np-name {
   flex: 1;
   font-size: 13px;
-  color: #4a5a70;
+  color: var(--el-text-color-regular);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -157,6 +161,10 @@ function pick(code) {
   overflow: auto;
 }
 .np-item {
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -166,29 +174,26 @@ function pick(code) {
   transition: background 0.12s;
 }
 .np-item:hover {
-  background: #f0f7f8;
+  background: var(--el-fill-color-light);
 }
 .np-item.is-active {
-  background: #e6f4f5;
-}
-.np-item .np-name {
-  color: #2b2b2b;
+  background: var(--el-color-primary-light-9);
 }
 .np-type {
   flex: 0 0 auto;
   font-size: 11px;
   padding: 1px 6px;
   border-radius: 4px;
-  background: #eef1f5;
-  color: #6b7280;
+  background: var(--el-fill-color);
+  color: var(--el-text-color-regular);
 }
 .np-type.dock {
-  background: #e2f4f5;
-  color: #0b7b84;
+  background: var(--el-color-primary-light-9);
+  color: var(--brass, #0b7b84);
 }
 .np-type.charger {
-  background: #e3f6ec;
-  color: #1e7a4c;
+  background: var(--el-color-success-light-9);
+  color: var(--mint, #1e7a4c);
 }
 .np-empty {
   padding: 18px;
@@ -199,7 +204,7 @@ function pick(code) {
 .np-foot {
   margin-top: 8px;
   padding-top: 8px;
-  border-top: 1px solid #f0f3f7;
+  border-top: 1px solid var(--el-border-color);
   font-size: 11px;
   color: #9aa7b4;
 }

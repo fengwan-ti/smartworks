@@ -1,5 +1,5 @@
 <template>
-  <div class="route-page">
+  <div class="sw-page route-page">
     <!-- 左：路线列表 -->
     <el-card shadow="never" class="side-card">
       <template #header>
@@ -10,21 +10,22 @@
       </template>
 
       <div class="side-filter">
-        <el-input v-model="routeQuery.search" placeholder="编码 / 产品" clearable size="small" />
-        <el-select v-model="routeQuery.status" placeholder="状态" clearable size="small" style="width: 110px">
+        <el-input v-model="routeQuery.search" @input="queueSearch" @keyup.enter="changePage(1)" placeholder="编码 / 产品" clearable size="small" />
+        <el-select v-model="routeQuery.status" @change="changePage(1)" placeholder="状态" clearable size="small" style="width: 110px">
           <el-option label="草稿" value="draft" />
           <el-option label="生效" value="active" />
           <el-option label="停用" value="obsolete" />
         </el-select>
       </div>
 
-      <el-scrollbar height="calc(100vh - 260px)">
+      <el-scrollbar max-height="clamp(175px, calc(100vh - 298px), 70vh)" v-loading="loading">
         <div
           v-for="r in routes"
           :key="r.id"
-          class="route-item"
+          class="route-item" role="button" tabindex="0"
+          :aria-pressed="current?.id === r.id"
           :class="{ active: current && current.id === r.id }"
-          @click="selectRoute(r)"
+          @click="current = r" @keydown.enter="current = r" @keydown.space.prevent="current = r"
         >
           <div class="route-line1">
             <span class="route-name">{{ r.product_name }}</span>
@@ -35,12 +36,15 @@
             <span>V{{ r.version }} · {{ r.steps_count }} 道工序</span>
           </div>
         </div>
-        <el-empty v-if="!routes.length" description="还没有工艺路线" :image-size="70" />
+        <el-empty v-if="!loading && !routes.length" description="暂无工艺路线" :image-size="70" />
       </el-scrollbar>
+      <el-pagination v-if="total > pageSize" size="small" layout="prev, pager, next"
+        :current-page="page" :page-size="pageSize" :total="total" :pager-count="5"
+        @current-change="changePage" />
     </el-card>
 
     <!-- 右：路线详情 -->
-    <el-card shadow="never" class="main-card">
+    <el-card shadow="never" class="main-card" v-loading="loading">
       <template v-if="current">
         <div class="detail-head">
           <div>
@@ -65,18 +69,17 @@
           type="warning"
           :closable="false"
           show-icon
-          title="该路线已生效：修改会直接影响排产结果，建议先复制新版本再改。"
+          title="生效中 · 修改影响排产"
           style="margin-bottom: 12px"
         />
 
-        <el-table v-loading="loading" :data="current.steps || []" border stripe size="default">
+        <el-table :data="current.steps || []" border stripe size="default">
           <el-table-column prop="seq" label="序号" width="80" align="center" />
           <el-table-column prop="template_code" label="模板" width="100" />
           <el-table-column prop="template_name" label="工序名称" width="110" />
           <el-table-column label="工序类型" width="140">
             <template #default="{ row }">
               <el-tag size="small" type="info">{{ stepLabel(row.step_type) }}</el-tag>
-              <div class="cell-sub">{{ row.step_type }}</div>
             </template>
           </el-table-column>
           <el-table-column prop="std_hours" label="工时(h)" width="90" align="right" />
@@ -86,9 +89,9 @@
               <span v-else>{{ equipmentLabel(row.required_equipment_type) }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="参数" min-width="150">
+          <el-table-column label="关键参数" min-width="178">
             <template #default="{ row }">
-              <span class="mono">{{ jsonBrief(row.key_params) }}</span>
+              <ProcessParameters :params="row.key_params" />
             </template>
           </el-table-column>
           <el-table-column label="操作" width="240" fixed="right">
@@ -102,10 +105,10 @@
         </el-table>
 
         <div class="total-line">
-          合计工时：<b>{{ totalHours }}</b> 小时/件（不含换型与准备）
+          单件加工工时　<b>{{ totalHours }}</b> 小时
         </div>
       </template>
-      <el-empty v-else description="从左侧选一条工艺路线，或点“新建”" />
+      <el-empty v-else-if="!loading" description="暂无工序" />
     </el-card>
 
     <!-- 新建路线 -->
@@ -117,7 +120,6 @@
           </el-select>
         </el-form-item>
       </el-form>
-      <div class="dialog-tip">系统自动生成编码 PR-&lt;产品编码&gt;-V&lt;版本&gt;，初始为草稿。</div>
       <template #footer>
         <el-button @click="createVisible = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="submitCreateRoute">创建</el-button>
@@ -133,7 +135,6 @@
           </el-select>
         </el-form-item>
       </el-form>
-      <div class="dialog-tip">复制后生成草稿版本，工序与参数原样带过去，可再微调。</div>
       <template #footer>
         <el-button @click="copyVisible = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="submitCopyRoute">复制</el-button>
@@ -150,7 +151,6 @@
         </el-form-item>
         <el-form-item label="序号" prop="seq">
           <el-input-number v-model="stepForm.seq" :min="1" :step="10" />
-          <span class="form-tip">建议 10/20/30…，留插入余量</span>
         </el-form-item>
         <el-form-item label="工序类型" prop="step_type">
           <el-select v-model="stepForm.step_type" style="width: 100%">
@@ -162,7 +162,6 @@
         </el-form-item>
         <el-form-item label="不占设备">
           <el-switch v-model="stepForm.is_equipment_free" />
-          <span class="form-tip">下料/检验等：排产只占工时</span>
         </el-form-item>
         <el-form-item v-if="!stepForm.is_equipment_free" label="设备类型">
           <el-select v-model="stepForm.required_equipment_type" placeholder="请选择" style="width: 100%">
@@ -171,7 +170,6 @@
         </el-form-item>
         <el-form-item label="专用工序">
           <el-switch v-model="stepForm.is_special" />
-          <span class="form-tip">模板库之外的一次性工序</span>
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="stepForm.remark" type="textarea" :rows="2" />
@@ -186,12 +184,13 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import ProcessParameters from './ProcessParameters.vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { productOptions } from '@/api/masterdata'
 import {
   activateRoute, copyRoute, createRoute, createRouteStep, deleteRouteStep,
-  fetchProcessEnums, fetchRoute, fetchRoutes, fetchTemplates, patchRouteStep,
+  fetchProcessEnums, fetchRoutes, fetchTemplates, patchRouteStep,
 } from '@/api/process'
 
 const loading = ref(false)
@@ -240,32 +239,51 @@ function stepLabel(value) {
 function equipmentLabel(value) {
   return equipmentOptions.value.find((e) => e.value === value)?.label || value || '—'
 }
-function jsonBrief(value) {
-  if (!value || !Object.keys(value).length) return '—'
-  const text = JSON.stringify(value)
-  return text.length > 50 ? text.slice(0, 50) + '…' : text
-}
 
-async function loadRoutes() {
-  const params = { page: 1, page_size: 50, ordering: 'code' }
-  if (routeQuery.search) params.search = routeQuery.search
-  if (routeQuery.status) params.status = routeQuery.status
-  const data = await fetchRoutes(params)
-  routes.value = data.results || []
-  if (current.value) {
-    const still = routes.value.find((r) => r.id === current.value.id)
-    if (still) await selectRoute(still)
-  }
-}
+const page = ref(1)
+const pageSize = 30
+const total = ref(0)
+let requestId = 0
 
-async function selectRoute(row) {
+async function loadRoutes(preferredId = current.value?.id) {
+  clearTimeout(searchTimer)
+  const id = ++requestId
   loading.value = true
   try {
-    current.value = await fetchRoute(row.id)
+    const { search, status } = routeQuery
+    const data = await fetchRoutes({ page: page.value, page_size: pageSize, ordering: 'code',
+      search: search?.trim() || undefined, status: status || undefined })
+    if (id !== requestId) return
+    total.value = data.count || 0
+    if (!data.results?.length && page.value > 1) {
+      page.value--
+      return loadRoutes(preferredId)
+    }
+    routes.value = data.results || []
+    current.value = routes.value.find(row => row.id === preferredId) || routes.value[0] || null
   } finally {
-    loading.value = false
+    if (id === requestId) loading.value = false
   }
 }
+
+function changePage(number) {
+  page.value = number
+  return loadRoutes()
+}
+
+function showCreated(row) {
+  routeQuery.status = ''
+  routeQuery.search = row.code
+  page.value = 1
+  return loadRoutes(row.id)
+}
+
+let searchTimer
+function queueSearch() {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => changePage(1), 250)
+}
+onBeforeUnmount(() => clearTimeout(searchTimer))
 
 async function loadOptions() {
   const [tplData, products, enums] = await Promise.all([
@@ -293,8 +311,7 @@ async function submitCreateRoute() {
     const route = await createRoute({ product: createProductId.value })
     ElMessage.success('已创建草稿路线')
     createVisible.value = false
-    await loadRoutes()
-    await selectRoute(route)
+    await showCreated(route)
   } finally {
     saving.value = false
   }
@@ -314,19 +331,17 @@ async function submitCopyRoute() {
     const route = await copyRoute(current.value.id, copyProductId.value)
     ElMessage.success('已复制为草稿')
     copyVisible.value = false
-    await loadRoutes()
-    await selectRoute(route)
+    await showCreated(route)
   } finally {
     saving.value = false
   }
 }
 
 async function onActivate() {
-  await ElMessageBox.confirm('生效后该路线参与排产，且同一产品只能有一个生效版本。继续？', '生效确认', { type: 'warning' })
+  await ElMessageBox.confirm('确认启用此工艺路线？', '生效确认', { type: 'warning' })
   await activateRoute(current.value.id)
   ElMessage.success('已生效')
   await loadRoutes()
-  await selectRoute(current.value)
 }
 
 function nextSeq() {
@@ -384,7 +399,6 @@ async function submitStep() {
       ElMessage.success('已添加')
     }
     stepVisible.value = false
-    await selectRoute(current.value)
     await loadRoutes()
   } finally {
     saving.value = false
@@ -395,7 +409,6 @@ async function removeStep(row) {
   await ElMessageBox.confirm(`确认删除第 ${row.seq} 道工序「${row.template_name || row.step_type}」？`, '删除确认', { type: 'warning' })
   await deleteRouteStep(current.value.id, row.id)
   ElMessage.success('已删除')
-  await selectRoute(current.value)
   await loadRoutes()
 }
 
@@ -408,7 +421,7 @@ async function moveStep(index, direction) {
   await patchRouteStep(current.value.id, a.id, { seq: tempSeq })
   await patchRouteStep(current.value.id, b.id, { seq: a.seq })
   await patchRouteStep(current.value.id, a.id, { seq: b.seq })
-  await selectRoute(current.value)
+  await loadRoutes()
 }
 
 onMounted(async () => {
@@ -422,11 +435,11 @@ onMounted(async () => {
   display: flex;
   gap: 14px;
   padding: 14px;
-  height: calc(100vh - 56px);
+  align-items: flex-start;
   box-sizing: border-box;
 }
 .side-card {
-  width: 330px;
+  width: clamp(280px, 25vw, 340px);
   flex: none;
   display: flex;
   flex-direction: column;
@@ -447,18 +460,18 @@ onMounted(async () => {
 }
 .route-item {
   padding: 10px;
-  border: 1px solid #e6e8eb;
+  border: 1px solid var(--el-border-color);
   border-radius: 6px;
   margin-bottom: 8px;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: border-color .15s, background-color .15s;
 }
-.route-item:hover {
+.route-item:focus-visible, .route-item:hover {
   border-color: var(--sw-primary);
 }
 .route-item.active {
   border-color: var(--sw-primary);
-  background: #eef3ff;
+  background: var(--el-color-primary-light-9);
 }
 .route-line1 {
   display: flex;
@@ -473,13 +486,15 @@ onMounted(async () => {
   display: flex;
   justify-content: space-between;
   font-size: 12px;
-  color: #8a8f99;
+  color: var(--el-text-color-secondary);
 }
 .main-card {
   flex: 1;
-  overflow: auto;
+  min-width: 0;
 }
 .detail-head {
+  flex-wrap: wrap;
+  gap: 12px;
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
@@ -495,34 +510,27 @@ onMounted(async () => {
 }
 .detail-sub {
   font-size: 12px;
-  color: #8a8f99;
+  color: var(--el-text-color-secondary);
   margin-top: 4px;
 }
 .detail-actions {
+  flex-wrap: wrap;
   display: flex;
   gap: 8px;
-}
-.cell-sub {
-  font-size: 11px;
-  color: #a0a4ad;
-}
-.mono {
-  font-family: Consolas, 'Courier New', monospace;
-  font-size: 12px;
 }
 .total-line {
   margin-top: 10px;
   text-align: right;
   font-size: 13px;
-  color: #606266;
+  color: var(--el-text-color-regular);
 }
-.form-tip {
-  margin-left: 10px;
-  font-size: 12px;
-  color: #8a8f99;
-}
-.dialog-tip {
-  font-size: 12px;
-  color: #8a8f99;
+.route-item.active { box-shadow: inset 3px 0 var(--sw-primary); }
+.route-line2 { flex-wrap: wrap; gap: 3px; }
+.side-filter .el-select { flex-shrink: 0; }
+.side-card .el-pagination { justify-content: center; margin-top: 12px; }
+@media (max-width: 1030px) {
+  .route-page { flex-direction: column; }
+  .side-card, .main-card { width: 100%; }
+  .side-card :deep(.el-scrollbar__wrap) { max-height: 190px !important; }
 }
 </style>

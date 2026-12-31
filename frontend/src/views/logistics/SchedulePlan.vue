@@ -1,21 +1,18 @@
 <template>
   <div class="sw-page">
-    <!-- KPI：左边优化方案、右边就近派车基线，中间是提升幅度。
-         这三个数就是答辩时「算法到底有没有用」的直接回答。 -->
     <div class="sw-metrics">
       <div class="sw-metric">
-        <div class="sw-metric__label">完工时刻 makespan</div>
+        <div class="sw-metric__label">预计完工用时</div>
         <div class="sw-metric__value">
           {{ fmtDuration(result.makespan_s) }}
           <span v-if="result.baseline" class="sw-metric__unit">
             / 基线 {{ fmtDuration(result.baseline.makespan_s) }}
           </span>
         </div>
-        <div class="sw-metric__foot">
-          <el-tag v-if="improve.makespan_ratio" type="success" size="small" effect="light">
-            缩短 {{ pct(improve.makespan_ratio) }}
+        <div class="sw-metric__foot" v-if="improve.makespan_ratio != null">
+          <el-tag :type="improve.makespan_ratio >= 0 ? 'success' : 'warning'" size="small" effect="light">
+            {{ improve.makespan_ratio >= 0 ? '缩短' : '延长' }} {{ pct(Math.abs(improve.makespan_ratio)) }}
           </el-tag>
-          <span v-else class="sw-sub">最后一台车收工的时刻</span>
         </div>
       </div>
       <div class="sw-metric">
@@ -26,7 +23,17 @@
             / 基线 {{ pct(result.baseline.empty_ratio) }}
           </span>
         </div>
-        <div class="sw-metric__foot">空驶里程 ÷ 总里程</div>
+        <div class="sw-metric__foot">
+          <el-tag
+            v-if="improve.empty_ratio_delta !== undefined && improve.empty_ratio_delta !== null"
+            :type="improve.empty_ratio_delta >= 0 ? 'success' : 'warning'"
+            size="small"
+            effect="light"
+          >
+            {{ improve.empty_ratio_delta >= 0 ? '降低' : '升高' }}
+            {{ Math.abs(improve.empty_ratio_delta * 100).toFixed(1) }} 个百分点
+          </el-tag>
+        </div>
       </div>
       <div class="sw-metric">
         <div class="sw-metric__label">任务 / 用车</div>
@@ -36,28 +43,25 @@
         </div>
       </div>
       <div class="sw-metric">
-        <div class="sw-metric__label">算法</div>
-        <div class="sw-metric__value" style="font-size: 15px; line-height: 1.6">
-          {{ result.algorithm || '未计算' }}
+        <div class="sw-metric__label">调度算法</div>
+        <div class="sw-metric__value" style="font-size: 16px; line-height: 1.6">
+          {{ algorithmLabel(result.algorithm) }}
         </div>
-        <div class="sw-metric__foot">
-          <span v-if="result.improved_by_search">已做 relocate 改进</span>
-          <span v-else-if="result.plans?.length">贪心插入即最优，未再改进</span>
-          <span v-else>点「算一套方案」开始</span>
-        </div>
+        <div class="sw-metric__foot" v-if="result.improved_by_search">已优化任务顺序</div>
       </div>
     </div>
 
     <div class="sw-card">
-      <div class="sw-toolbar">
+      <div class="sw-toolbar plan-tools">
         <el-select
           v-model="selectedAgvs"
           multiple
           collapse-tags
           collapse-tags-tooltip
           clearable
-          placeholder="参与调度的车（留空=全部可用）"
-          style="width: 300px"
+          placeholder="全部可用车辆"
+          aria-label="参与车辆"
+          style="width: 218px"
         >
           <el-option
             v-for="a in agvOptions"
@@ -75,8 +79,9 @@
           collapse-tags-tooltip
           filterable
           clearable
-          placeholder="指定任务（留空=全部待派车）"
-          style="width: 280px"
+          placeholder="全部待派任务"
+          aria-label="调度任务"
+          style="width: 245px"
         >
           <el-option
             v-for="t in taskOptions"
@@ -86,29 +91,28 @@
           />
         </el-select>
 
-        <el-input-number v-model="limit" :min="1" :max="200" :step="5" style="width: 130px" />
+        <span class="sw-sub">任务上限</span>
+        <el-input-number v-model="limit" :min="1" :max="200" :step="5"
+                         aria-label="任务上限" style="width: 126px" />
 
-        <el-button type="primary" :loading="computing" @click="onCompute(false)">算一套方案</el-button>
-        <el-button type="success" :loading="applying" :disabled="!hasPlan" @click="onCompute(true)">
-          算并下发
+        <el-select v-model="solver" aria-label="调度算法" :disabled="computing || applying" style="width: 176px">
+          <el-option label="贪心插入 + 任务重排" value="greedy" />
+          <el-option label="CP-SAT 分配与排序" value="cpsat" />
+        </el-select>
+        <el-button type="primary" :loading="computing" :disabled="applying" @click="onCompute(false)">生成草案</el-button>
+        <el-button type="success" :loading="applying" :disabled="computing" @click="onCompute(true)">
+          计算并下发
         </el-button>
-        <el-button :loading="loadingHistory" @click="loadHistory">刷新历史</el-button>
+        <el-button @click="$router.push('/logistics/agv-map')">AGV 地图</el-button>
       </div>
-      <div class="sw-sub" style="margin-bottom: 12px">
-        三个条件都可留空：「算一套方案」只算并留档（draft），不改任务状态；「算并下发」才真正派车。
-        留空时会把全部待派车任务和全部可用车排进去。
+      <div class="plan-caption" v-if="hasPlan">
+        <strong>车辆任务分配</strong>
+        <span>{{ result.plan_code }}</span>
+        <el-tag size="small" :type="appliedPlan ? 'success' : 'info'">
+          {{ appliedPlan ? '已下发' : '草案' }}
+        </el-tag>
       </div>
-
-      <el-alert
-        v-if="!hasPlan"
-        type="info"
-        :closable="false"
-        show-icon
-        title="还没有方案"
-        description="调度对象是「待派车」的搬运任务。如果提示没有待派任务，先跑 manage.py demo_w5_schedule 造几条。"
-      />
-
-      <!-- 每台车一张卡：顺序就是现场执行的顺序，别用表格按列排 —— 看顺序时表格不直观 -->
+      <el-empty v-if="!hasPlan" :image-size="68" :description="loadingHistory ? '正在加载方案' : '暂无调度方案'" />
       <div v-else class="sw-plans">
         <div v-for="p in result.plans" :key="p.agv_code" class="sw-plan">
           <div class="sw-plan__head">
@@ -130,10 +134,9 @@
               size="normal"
             >
               <span class="sw-plan__flow">{{ t.from_location }} → {{ t.to_location }}</span>
-              <span class="sw-sub">　{{ t.task_type }} · {{ t.qty }} 件 · P{{ t.priority }}</span>
+              <span class="sw-sub">　{{ taskLabels[t.task_type] || t.task_type }} · {{ t.qty }} 件 · P{{ t.priority }}</span>
             </el-timeline-item>
           </el-timeline>
-          <div v-else class="sw-sub" style="margin-top: 10px">这台车没分到任务</div>
         </div>
       </div>
 
@@ -151,12 +154,10 @@
     <div class="sw-card" style="margin-top: 12px">
       <div class="sw-toolbar">
         <strong style="font-size: 14px">历史方案</strong>
-        <span class="sw-sub" style="align-self: center">
-          每次计算都留档，可回看当时两套 KPI 的差距
-        </span>
+        <el-button :loading="loadingHistory" style="margin-left: auto" @click="loadHistory">刷新历史</el-button>
       </div>
       <BaseTable :columns="historyColumns" :rows="history" :total="historyTotal"
-                 @change="onHistoryPage">
+                 :page="historyPage" :page-size="historyPageSize" @change="onHistoryPage">
         <template #algorithm="{ row }">
           <el-tag size="small" :type="row.status === 'applied' ? 'success' : 'info'" effect="light">
             {{ row.status_label }}
@@ -181,11 +182,11 @@
       <template v-if="historyCurrent">
         <el-descriptions :column="1" border size="small">
           <el-descriptions-item label="方案编号">{{ historyCurrent.code }}</el-descriptions-item>
-          <el-descriptions-item label="算法">{{ historyCurrent.algorithm }}</el-descriptions-item>
+          <el-descriptions-item label="算法">{{ algorithmLabel(historyCurrent.algorithm) }}</el-descriptions-item>
           <el-descriptions-item label="任务 / 用车">
             {{ historyCurrent.task_count }} / {{ historyCurrent.agv_count }}
           </el-descriptions-item>
-          <el-descriptions-item label="makespan">
+          <el-descriptions-item label="预计用时">
             {{ fmtDuration(historyCurrent.kpi?.makespan_s) }}
             （基线 {{ fmtDuration(historyCurrent.kpi?.baseline_makespan_s) }}）
           </el-descriptions-item>
@@ -218,22 +219,13 @@
 </template>
 
 <script setup>
-/**
- * AGV 调度方案（W5，算法任务 1/2 的界面）。
- *
- * 两个入口的区别必须让人一眼看懂，否则容易在演示时误派车：
- *   算一套方案 → apply=false：算完存一条 draft，任务状态不变，可以反复点
- *   算并下发   → apply=true ：真的把任务挂到车上、状态转 assigned
- *
- * 页面刻意把「优化方案」和「就近派车基线」并排显示：
- * 单独给一个 makespan 说明不了什么，两个数放一起才知道算法值多少。
- */
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import BaseTable from '@/components/BaseTable.vue'
 import {
   buildSchedule,
   fetchAgvs,
+  fetchSchedulePlan,
   fetchSchedulePlans,
   fetchTransportTasks
 } from '@/api/logistics'
@@ -244,18 +236,28 @@ const result = ref({})
 const history = ref([])
 const historyTotal = ref(0)
 const historyPage = ref(1)
-const historyLoading = ref(false)
-const loadingHistory = computed(() => historyLoading.value)
+const historyPageSize = ref(10)
+const loadingHistory = ref(false)
 
 // 三个筛选条件：都留空 = 全部可用车 + 全部待派任务
 const selectedAgvs = ref([])
 const selectedTasks = ref([])
 const limit = ref(50)
+const solver = ref('cpsat')
 const agvOptions = ref([])
 const taskOptions = ref([])
 
 const historyVisible = ref(false)
 const historyCurrent = ref(null)
+const appliedPlan = ref(false)
+const taskLabels = { feed: '领料', transfer: '转序', inbound: '成品入库', return: '退料' }
+
+function algorithmLabel(name) {
+  if (name === 'cpsat_route') return 'CP-SAT 分配与排序'
+  if (name === 'greedy_insertion+relocate') return '贪心插入 + 任务重排'
+  if (name === 'nearest_agv') return '就近派车'
+  return name || '—'
+}
 
 const hasPlan = computed(() => (result.value.plans || []).length > 0)
 const improve = computed(() => result.value.improvement || {})
@@ -265,18 +267,17 @@ const historyColumns = [
   { prop: 'algorithm', label: '状态', width: 100, slot: 'algorithm' },
   { prop: 'task_count', label: '任务数', width: 90 },
   { prop: 'agv_count', label: '用车', width: 80 },
-  { prop: 'gap', label: 'makespan 优化/基线', minWidth: 200, slot: 'gap' },
+  { prop: 'gap', label: '预计用时 / 基线', minWidth: 200, slot: 'gap' },
   { prop: 'created_at', label: '计算时间', width: 150, slot: 'created' },
   { prop: 'actions', label: '操作', width: 80, slot: 'actions' }
 ]
 
-/** 秒 → 1分23秒。超过 1 小时才显示小时，车间里没人关心"0.02 小时" */
 function fmtDuration(seconds) {
-  const s = Number(seconds || 0)
-  if (!s) return '—'
-  if (s < 60) return `${s.toFixed(1)} 秒`
-  const m = Math.floor(s / 60)
-  const rest = Math.round(s - m * 60)
+  if (seconds == null) return '—'
+  const s = Number(seconds)
+  if (s < 59.95) return `${s.toFixed(1)} 秒`
+  const m = Math.floor(Math.round(s) / 60)
+  const rest = Math.round(s) % 60
   if (m < 60) return `${m} 分 ${rest} 秒`
   return `${Math.floor(m / 60)} 时 ${m % 60} 分`
 }
@@ -292,11 +293,13 @@ function pct(value) {
 }
 
 async function onCompute(apply) {
+  if (computing.value || applying.value) return
+  if (limit.value == null) limit.value = 50
   if (apply) {
     const confirmed = await ElMessageBox.confirm(
-      '下发会把任务真的挂到车上、状态改成「已派车」。确定吗？',
-      '算并下发',
-      { confirmButtonText: '下发', cancelButtonText: '再想想', type: 'warning' }
+      '确认计算新方案并派车？',
+      '计算并下发',
+      { confirmButtonText: '下发', cancelButtonText: '取消', type: 'warning' }
     ).catch(() => false)
     if (!confirmed) return
     applying.value = true
@@ -309,15 +312,18 @@ async function onCompute(apply) {
       apply,
       limit: limit.value,
       agv_codes: selectedAgvs.value,
-      task_codes: selectedTasks.value
+      task_codes: selectedTasks.value,
+      solver: solver.value,
+      time_limit: 10
     }
     const data = await buildSchedule(payload)
+    appliedPlan.value = apply
     if (apply) {
       result.value = data.plan || {}
       ElMessage.success(`已下发 ${data.apply?.applied_count || 0} 条任务`)
     } else {
       result.value = data || {}
-      ElMessage.success('方案已算好（仅预览，未派车）')
+      ElMessage.success('调度草案已生成')
     }
     await Promise.all([loadHistory(), loadOptions()])
   } catch (e) {
@@ -329,20 +335,38 @@ async function onCompute(apply) {
 }
 
 async function loadHistory() {
-  historyLoading.value = true
+  loadingHistory.value = true
   try {
-    const data = await fetchSchedulePlans({ page: historyPage.value, page_size: 10 })
+    const data = await fetchSchedulePlans({ page: historyPage.value, page_size: historyPageSize.value })
     history.value = (data && data.results) || []
     historyTotal.value = (data && data.count) || 0
+    // 第一页且还没算过方案时，把最近一次方案带进上面的大盘（只读展示，不改任务状态）
+    if (historyPage.value === 1 && !hasPlan.value && history.value.length) {
+      await loadPlanDetail(history.value[0])
+    }
   } catch (e) {
     console.error('[SchedulePlan] 历史方案加载失败', e)
   } finally {
-    historyLoading.value = false
+    loadingHistory.value = false
   }
 }
 
-function onHistoryPage({ page }) {
+/** 把某条历史方案的 detail 铺到大盘上（detail 里的字段与算完返回的一致）。 */
+async function loadPlanDetail(row) {
+  try {
+    const data = await fetchSchedulePlan(row.id)
+    const detail = (data && data.detail) || {}
+    if (hasPlan.value || !detail.plans?.length) return
+    result.value = { ...detail, plan_code: data.code || row.code }
+    appliedPlan.value = data.status === 'applied'
+  } catch (e) {
+    console.error('[SchedulePlan] 方案详情加载失败', e)
+  }
+}
+
+function onHistoryPage({ page, pageSize }) {
   historyPage.value = page
+  historyPageSize.value = pageSize || 10
   loadHistory()
 }
 
@@ -372,14 +396,27 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.plan-tools, .plan-caption {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.plan-caption {
+  border-top: 1px solid var(--el-border-color-light);
+  padding: 14px 0;
+  font-size: 14px;
+}
+.plan-caption span { font-variant-numeric: tabular-nums; }
+.plan-tools .el-button + .el-button { margin: 0; }
 .sw-plans {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
   gap: 12px;
 }
 
 .sw-plan {
-  border: 1px solid #ebeef5;
+  border: 1px solid var(--el-border-color-light);
   border-radius: var(--sw-radius);
   padding: 12px 14px;
 }
@@ -399,11 +436,11 @@ onMounted(() => {
 
 .sw-plan__meta {
   font-size: 12px;
-  color: #8a94a6;
+  color: var(--el-text-color-secondary);
 }
 
 .sw-plan__flow {
   font-size: 13px;
-  color: #303133;
+  color: var(--el-text-color-primary);
 }
 </style>

@@ -1,17 +1,9 @@
 <template>
   <div class="sw-page">
     <div class="sw-card">
-      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch" @reset="onReset">
+      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch">
         <el-button type="primary" @click="openCreate">新增菜单</el-button>
       </SearchForm>
-
-      <el-alert
-        type="info"
-        :closable="false"
-        show-icon
-        class="tip"
-        title="菜单决定侧边栏显示什么、点击后打开哪个前端路由。菜单存在数据库里而不是写死在代码里，所以加一个页面不用改代码（元数据驱动）。"
-      />
 
       <el-table
         :data="tree"
@@ -68,7 +60,7 @@
     <el-dialog v-model="dialogVisible" :title="form.id ? '编辑菜单' : '新增菜单'" width="560px">
       <el-form ref="formRef" :model="form" :rules="rules" label-width="100px">
         <el-form-item label="编码" prop="code">
-          <el-input v-model="form.code" :disabled="Boolean(form.id)" placeholder="如 md_product，全局唯一" />
+          <el-input v-model="form.code" :disabled="Boolean(form.id)" placeholder="唯一编码（如 md_product）" />
         </el-form-item>
         <el-form-item label="显示名称" prop="name">
           <el-input v-model="form.name" placeholder="如 产品管理" />
@@ -81,7 +73,7 @@
           </el-radio-group>
         </el-form-item>
         <el-form-item label="上级菜单">
-          <el-select v-model="form.parent" clearable placeholder="不选表示顶级" style="width: 100%">
+          <el-select v-model="form.parent" clearable placeholder="顶级菜单" style="width: 100%">
             <el-option
               v-for="m in parentOptions"
               :key="m.id"
@@ -97,7 +89,7 @@
           <el-input v-model="form.permission_code" placeholder="如 masterdata:product:read" />
         </el-form-item>
         <el-form-item label="图标">
-          <el-input v-model="form.icon" placeholder="Element Plus 图标名，如 Box" />
+          <el-input v-model="form.icon" placeholder="图标名（如 Box）" />
         </el-form-item>
         <el-form-item label="排序">
           <el-input-number v-model="form.sort" :min="0" :max="999" />
@@ -200,9 +192,6 @@ async function load() {
 
 function onSearch(params) {
   query.value = params
-}
-function onReset() {
-  query.value = {}
 }
 
 // ---------------- 新增 / 编辑 ----------------
@@ -315,24 +304,21 @@ onMounted(load)
 </script>
 
 <style scoped>
-.tip {
-  margin: 4px 0 14px;
-}
 .mono {
   font-family: Consolas, Monaco, monospace;
   font-size: 12px;
 }
 .path {
-  color: #0f9da8;
+  color: var(--mint, #0f787f);
 }
 .perm {
-  color: #b3651c;
+  color: var(--brass, #a65b15);
 }
 .nm {
   font-weight: 500;
 }
 .nm.dir {
   font-weight: 700;
-  color: #162e58;
+  color: var(--sw-primary);
 }
 </style>

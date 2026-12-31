@@ -5,12 +5,11 @@
         :fields="searchFields"
         :loading="loading"
         @search="onSearch"
-        @reset="onReset"
       >
         <el-button type="primary" @click="openCreate">新增物料</el-button>
       </SearchForm>
 
-      <BaseTable :columns="columns" :rows="rows" :total="total" @change="onPageChange">
+      <BaseTable :columns="columns" :rows="rows" :total="total" :page="page" :page-size="pageSize" @change="onPageChange">
         <template #category="{ row }">
           <el-tag size="small" effect="plain">{{ row.category_display || row.category }}</el-tag>
         </template>
@@ -170,11 +169,6 @@ function onSearch(values) {
   load()
 }
 
-function onReset() {
-  query.value = {}
-  page.value = 1
-  load()
-}
 
 function onPageChange({ page: p, pageSize: s }) {
   page.value = p
@@ -221,7 +215,7 @@ async function onSave() {
 
 async function onDelete(row) {
   try {
-    await ElMessageBox.confirm(`确定删除物料「${row.name}」吗？已入过库的物料建议改为停用。`, '确认删除', {
+    await ElMessageBox.confirm(`确定删除物料「${row.name}」吗？`, '确认删除', {
       type: 'warning'
     })
   } catch (e) {

@@ -35,7 +35,7 @@ class AnomalySerializer(serializers.ModelSerializer):
                   'anomaly_type', 'anomaly_type_display', 'description', 'status',
                   'status_display', 'reported_by', 'reported_by_name', 'closed_by',
                   'closed_at', 'handle_note', 'is_active', 'created_at')
-        read_only_fields = ('created_at', 'code', 'closed_by', 'closed_at')
+        read_only_fields = ('created_at', 'code', 'reported_by', 'closed_by', 'closed_at')
 
 
 class TraceRecordSerializer(serializers.ModelSerializer):

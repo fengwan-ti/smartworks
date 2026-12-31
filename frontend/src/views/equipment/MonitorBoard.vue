@@ -18,7 +18,6 @@
         <div class="sw-metric__value">
           {{ summary.maintenance_open || 0 }} / {{ summary.inspection_due || 0 }}
         </div>
-        <div class="sw-metric__foot">点检到期按 next_due_at 判断</div>
       </div>
     </div>
 
@@ -64,9 +63,6 @@
             </template>
           </el-table-column>
         </el-table>
-        <div class="sw-sub" style="margin-top: 8px">
-          标了「不计 OEE」的设备（8# 去毛刺台）在 OEE 页会被跳过，这里照常看读数
-        </div>
       </div>
 
       <!-- 右：四通道曲线。四个量纲不同，各自一根 y 轴，别硬塞进一张图 -->
@@ -76,18 +72,18 @@
             {{ currentName }} · 四通道曲线
           </strong>
           <el-button size="small" :loading="simulating" @click="onSimulate">
-            模拟一段数据
+            生成模拟读数
           </el-button>
           <el-button size="small" :loading="seriesLoading" @click="loadSeries">刷新曲线</el-button>
         </div>
 
-        <el-empty v-if="!selected" description="点左边任意一台设备看曲线" />
+        <el-empty v-if="!selected" description="未选择设备" />
         <div v-else class="sw-charts">
           <div v-for="c in channels" :key="c.value" class="sw-chart">
             <div class="sw-chart__title">{{ c.label }}</div>
             <div :ref="(el) => setChartRef(c.value, el)" class="sw-chart__body" />
             <div v-if="!series[c.value]?.points?.length" class="sw-chart__empty">
-              这段没有读数，点「模拟一段数据」造几条
+              暂无读数
             </div>
           </div>
         </div>
@@ -109,7 +105,8 @@
  *   monitor/overview  一次拿全车间最新值（第一屏用，只发一个请求）
  *   sensor-readings/series  选中设备时按通道各拉一次（画曲线用）
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { forgeTheme, reducedMotion } from '@/composables/useMotion'
 import { ElMessage } from 'element-plus'
 import echarts from '@/charts'
 import {
@@ -129,6 +126,7 @@ const series = reactive({})
 
 const chartEls = {}
 const charts = {}
+let seriesRequest = 0
 
 const currentName = computed(() => {
   const hit = equipments.value.find((e) => e.code === selected.value)
@@ -174,6 +172,7 @@ async function onSelect(row) {
 
 async function loadSeries() {
   if (!selected.value) return
+  const id = ++seriesRequest
   seriesLoading.value = true
   try {
     const results = await Promise.all(
@@ -181,6 +180,7 @@ async function loadSeries() {
         fetchSeries({ equipment_code: selected.value, channel: c.value, limit: 200 })
       )
     )
+    if (id !== seriesRequest) return
     results.forEach((r, i) => {
       const channel = channels.value[i].value
       series[channel] = r
@@ -189,7 +189,7 @@ async function loadSeries() {
   } catch (e) {
     console.error('[Monitor] 曲线加载失败', e)
   } finally {
-    seriesLoading.value = false
+    if (id === seriesRequest) seriesLoading.value = false
   }
 }
 
@@ -198,22 +198,33 @@ function renderChart(channel, payload, label) {
   if (!el) return
   if (!charts[channel]) charts[channel] = echarts.init(el)
   const points = payload.points || []
+  const ink = forgeTheme.value ? '#adbfbb' : '#8a94a6'
+  const tints = { vibration: '#52c9b0', temperature: '#efb761', current: '#7ebae5', speed: '#ff967b' }
   charts[channel].setOption(
     {
+      animation: !reducedMotion.value,
+      animationDuration: 480,
+      color: [forgeTheme.value ? tints[channel] || '#52c9b0' : '#5470c6'],
       grid: { left: 52, right: 16, top: 16, bottom: 28 },
-      tooltip: { trigger: 'axis' },
+      tooltip: {
+        trigger: 'axis',
+        ...(forgeTheme.value ? {
+          backgroundColor: '#10171a', borderColor: '#415053',
+          textStyle: { color: '#eee7d5' }
+        } : {})
+      },
       xAxis: {
         type: 'category',
         data: points.map((p) => String(p.t).slice(11, 16)),
-        axisLabel: { fontSize: 10, color: '#8a94a6' }
+        axisLabel: { fontSize: 10, color: ink }
       },
       yAxis: {
         type: 'value',
         scale: true,
         name: label,
-        nameTextStyle: { fontSize: 10, color: '#8a94a6' },
-        axisLabel: { fontSize: 10, color: '#8a94a6' },
-        splitLine: { lineStyle: { color: '#f0f2f5' } }
+        nameTextStyle: { fontSize: 10, color: ink },
+        axisLabel: { fontSize: 10, color: ink },
+        splitLine: { lineStyle: { color: forgeTheme.value ? '#35494a' : '#f0f2f5' } }
       },
       series: [
         {
@@ -256,12 +267,20 @@ function onResize() {
   Object.values(charts).forEach((c) => c.resize())
 }
 
-onMounted(async () => {
-  await loadOverview()
+watch([forgeTheme, reducedMotion], () => {
+  for (const c of channels.value) {
+    if (series[c.value]) renderChart(c.value, series[c.value], c.label)
+  }
+  onResize()
+}, { flush: 'post' })
+
+onMounted(() => {
   window.addEventListener('resize', onResize)
+  loadOverview()
 })
 
 onBeforeUnmount(() => {
+  seriesRequest++
   window.removeEventListener('resize', onResize)
   Object.values(charts).forEach((c) => c.dispose())
 })
@@ -283,7 +302,7 @@ onBeforeUnmount(() => {
 
 .sw-charts {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
   gap: 8px;
 }
 
@@ -319,4 +338,12 @@ onBeforeUnmount(() => {
   color: #c02f2f;
   font-weight: 600;
 }
+html.dark .sw-chart {
+  border-color: var(--edge);
+  background: linear-gradient(90deg, #88c5b80b 1px, transparent 1px) 0 0 / 20px 20px, #111e21;
+  box-shadow: inset 0 2px 6px #0004;
+}
+html.dark .sw-chart__title { color: var(--paper); }
+html.dark .sw-danger { color: var(--el-color-danger); }
+.sw-grid :deep(.el-table__row) { cursor: pointer; }
 </style>

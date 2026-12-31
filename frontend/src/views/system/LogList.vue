@@ -1,17 +1,9 @@
 <template>
   <div class="sw-page">
     <div class="sw-card">
-      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch" @reset="onReset" />
+      <SearchForm :fields="searchFields" :loading="loading" @search="onSearch" />
 
-      <el-alert
-        type="info"
-        :closable="false"
-        show-icon
-        class="tip"
-        title="操作日志是「谁在什么时候改了什么」的唯一凭据。日志只允许追加、不允许修改或删除，所以这一页是只读的。"
-      />
-
-      <BaseTable :columns="columns" :rows="rows" :total="total" @change="onPageChange">
+      <BaseTable :columns="columns" :rows="rows" :total="total" :page="page" :page-size="pageSize" @change="onPageChange">
         <template #action="{ row }">
           <el-tag size="small" effect="plain" class="mono">{{ row.action }}</el-tag>
         </template>
@@ -102,11 +94,6 @@ function onSearch(params) {
   page.value = 1
   load()
 }
-function onReset() {
-  query.value = {}
-  page.value = 1
-  load()
-}
 function onPageChange({ page: p, pageSize: s }) {
   page.value = p
   pageSize.value = s
@@ -117,14 +104,11 @@ onMounted(load)
 </script>
 
 <style scoped>
-.tip {
-  margin: 4px 0 14px;
-}
 .mono {
   font-family: Consolas, Monaco, monospace;
   font-size: 12px;
 }
 .detail {
-  color: #6b7280;
+  color: var(--el-text-color-regular);
 }
 </style>

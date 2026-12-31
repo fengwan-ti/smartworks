@@ -1,13 +1,8 @@
 <template>
   <div class="sw-page">
-    <div class="sw-card">
+    <div class="sw-card pp-panel">
       <div class="pp-head">
-        <div>
-          <div class="pp-title">车间路网与路径规划</div>
-          <div class="pp-sub">
-            任务 3 · 给定起终点计算最短路径　｜　路网 29 节点 / 48 边，距离单位毫米
-          </div>
-        </div>
+        <div class="pp-title">车间路网</div>
         <div class="pp-health" v-if="health">
           <span class="hi"><b>{{ health.node_count }}</b> 节点</span>
           <span class="hi"><b>{{ health.edge_count }}</b> 边</span>
@@ -22,30 +17,38 @@
         <NodePicker
           v-model="from"
           :options="nodeOptions"
-          placeholder="点图上的节点，或在这里选"
+          placeholder="选择起点"
           @hover="onPickerHover"
         />
-
+        <el-button class="pp-exchange" :disabled="!from || !to || loading" @click="swapNodes"
+                   title="交换起终点" aria-label="交换起终点">
+          <el-icon><Switch /></el-icon>
+        </el-button>
         <span class="pp-label">终点</span>
         <NodePicker
           v-model="to"
           :options="nodeOptions"
-          placeholder="点图上的节点，或在这里选"
+          placeholder="选择终点"
           @hover="onPickerHover"
         />
 
+        <el-select v-model="algorithm" aria-label="路径算法" :disabled="loading" style="width: 150px">
+          <el-option label="Dijkstra" value="dijkstra" />
+          <el-option label="A*" value="astar" />
+        </el-select>
         <el-button type="primary" :loading="loading" @click="onPlan">计算最短路径</el-button>
         <el-button @click="onReset">清除</el-button>
 
         <div class="pp-result" v-if="result">
           <span class="ok">最短距离 <b>{{ (result.distance / 1000).toFixed(2) }}</b> 米</span>
-          <span class="dim">经过 {{ result.path.length }} 个节点 · {{ result.path.length - 1 }} 段</span>
+          <span class="dim">{{ result.path.length }} 个节点 · {{ result.path.length - 1 }} 段</span>
         </div>
       </div>
 
-      <div class="pp-hint">
-        <span class="dot-mark"></span>
-        {{ pickHint }}
+      <div class="pp-path" aria-live="polite">
+        <span class="pp-label">路径</span>
+        <span class="pp-codes" v-if="result">{{ result.path.join(' → ') }}</span>
+        <span v-else class="pp-codes">{{ from || '—' }} → {{ to || '—' }}</span>
       </div>
 
       <div class="pp-canvas" v-loading="loading">
@@ -58,7 +61,7 @@
             :y1="px(e.from_code).y"
             :x2="px(e.to_code).x"
             :y2="px(e.to_code).y"
-            :stroke="isPathEdge(e) ? '#E17B2A' : (isHoverEdge(e) ? '#9FD4DA' : '#C9D2DC')"
+            :stroke="isPathEdge(e) ? 'var(--pp-route)' : (isHoverEdge(e) ? 'var(--pp-focus)' : 'var(--pp-rail)')"
             :stroke-width="isPathEdge(e) ? 5 : (isHoverEdge(e) ? 3 : 2)"
             :stroke-dasharray="e.is_bidirectional ? '' : '8 6'"
           />
@@ -68,7 +71,7 @@
             v-if="pathPoints"
             :points="pathPoints"
             fill="none"
-            stroke="#E17B2A"
+            stroke="var(--pp-route)"
             stroke-width="7"
             stroke-linejoin="round"
             stroke-linecap="round"
@@ -82,7 +85,7 @@
             :cy="px(from).y"
             :r="radiusOf(from) + 10"
             fill="none"
-            stroke="#27AE60"
+            stroke="var(--pp-start)"
             stroke-width="3"
           />
           <circle
@@ -91,7 +94,7 @@
             :cy="px(to).y"
             :r="radiusOf(to) + 10"
             fill="none"
-            stroke="#C0392B"
+            stroke="var(--pp-end)"
             stroke-width="3"
           />
 
@@ -105,6 +108,13 @@
               fill="transparent"
               class="hit"
               @mouseenter="hoverCode = n.code"
+              tabindex="0"
+              role="button"
+              :aria-label="n.code + ' ' + n.name"
+              @focus="hoverCode = n.code"
+              @blur="hoverCode = ''"
+              @keydown.enter.prevent="onNodeClick(n.code)"
+              @keydown.space.prevent="onNodeClick(n.code)"
               @mouseleave="hoverCode = ''"
               @click="onNodeClick(n.code)"
             />
@@ -113,26 +123,24 @@
               :cy="px(n.code).y"
               :r="radiusOf(n.code)"
               :fill="fillOf(n)"
-              :stroke="isOnPath(n.code) ? '#162E58' : '#fff'"
+              :stroke="isHovered(n.code) ? 'var(--pp-focus)' : 'var(--pp-rim)'"
               :stroke-width="isHovered(n.code) ? 3 : 2"
               pointer-events="none"
             />
             <text
-              v-if="n.code === from"
+              v-if="n.code === from || n.code === to"
               :x="px(n.code).x"
-              :y="px(n.code).y - radiusOf(n.code) - 8"
+              :y="px(n.code).y - radiusOf(n.code) - 14"
               text-anchor="middle"
               class="badge-txt"
-              fill="#27AE60"
-            >起</text>
+              :fill="n.code === from ? 'var(--pp-start)' : 'var(--pp-end)'"
+            >{{ n.code === from ? '起' : '终' }}</text>
             <text
-              v-if="n.code === to"
+              v-if="n.node_type === 'dock' || n.node_type === 'charger' || n.code === from || n.code === to"
               :x="px(n.code).x"
-              :y="px(n.code).y - radiusOf(n.code) - 8"
-              text-anchor="middle"
-              class="badge-txt"
-              fill="#C0392B"
-            >终</text>
+              :y="px(n.code).y + radiusOf(n.code) + (n.code === from || n.code === to ? 24 : 15)"
+              text-anchor="middle" class="pp-node-code"
+            >{{ n.code }}</text>
           </g>
 
           <!-- 悬停标签（最后画，保证在最上层）。靠右的节点自动左翻，避免被画布裁掉 -->
@@ -143,7 +151,8 @@
               :width="hoverLabelWidth"
               height="26"
               rx="5"
-              fill="#162E58"
+              fill="var(--pp-tooltip)"
+              stroke="var(--pp-rail)"
               opacity="0.94"
             />
             <text
@@ -162,19 +171,8 @@
           <span><i class="dot charger"></i>充电位</span>
           <span><i class="line-solid"></i>双向</span>
           <span><i class="line-dash"></i>单向</span>
-          <span><i class="ring green"></i>起点（标「起」）</span>
-          <span><i class="ring red"></i>终点（标「终」）</span>
-        </div>
-      </div>
-
-      <div class="pp-foot" v-if="result">
-        <div class="pp-path">
-          <span class="pp-label">路径</span>
-          <span class="pp-codes">{{ result.path.join(' → ') }}</span>
-        </div>
-        <div class="pp-note">
-          算法：Dijkstra（单源最短路）。距离为沿路长度，不是两点直线距离。
-          不可达时后端返回空路径，前端不做兜底推断。
+          <span><i class="ring green"></i>起点</span>
+          <span><i class="ring red"></i>终点</span>
         </div>
       </div>
     </div>
@@ -182,20 +180,8 @@
 </template>
 
 <script setup>
-/**
- * 任务 3 路径规划演示页。
- *
- * 三条交互（都是为了答辩时不用解释就能懂）：
- *   1. 鼠标移到节点：节点放大 1.6 倍 + 右侧弹出「编号 名称」标签 + 相邻边变亮
- *   2. 直接点图上的节点：按「先起点、再终点、然后重来」自动填，提示条实时告诉你下次点击会设成什么
- *   3. 起点/终点选择器里悬停某一行，图上对应节点同样放大 —— 选择器与图双向联动
- *
- * 分工（答辩会问）：
- *   路网数据、导入、距离矩阵接口 → D（apps/logistics）
- *   最短路算法、可视化、交互      → A（apps/algorithms/scheduling/path + 本页）
- *   本页只调接口，不在前端算最短路。
- */
-import { computed, onMounted, ref } from 'vue'
+/** 起终点由列表或路网选取，沿路距离按后端最短路径换算为米。 */
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import NodePicker from '@/components/NodePicker.vue'
 import { listRoadEdges, listRoadNodes, networkHealth, shortestPath } from '@/api/logistics'
@@ -204,6 +190,7 @@ const nodes = ref([])
 const edges = ref([])
 const health = ref(null)
 const from = ref('')
+const algorithm = ref('dijkstra')
 const to = ref('')
 const result = ref(null)
 const loading = ref(false)
@@ -376,11 +363,11 @@ function radiusOf(code) {
 }
 
 function fillOf(n) {
-  if (isOnPath(n.code)) return '#E17B2A'
-  if (isHovered(n.code)) return '#0F9DA8'
-  if (n.node_type === 'dock') return '#0F9DA8'
-  if (n.node_type === 'charger') return '#27AE60'
-  return '#9AA7B4'
+  if (isOnPath(n.code)) return 'var(--pp-route)'
+  if (isHovered(n.code)) return 'var(--pp-focus)'
+  if (n.node_type === 'dock') return 'var(--pp-dock)'
+  if (n.node_type === 'charger') return 'var(--pp-charge)'
+  return 'var(--pp-lane)'
 }
 
 const pathPoints = computed(() => {
@@ -394,20 +381,23 @@ const pathPoints = computed(() => {
 })
 
 // ---------------- 点图选点 ----------------
-const pickHint = computed(() => {
-  if (!from.value && !to.value) {
-    return '点击图上的任意节点设为起点（也可以在右上两个选择器里选）'
-  }
-  if (from.value && !to.value) {
-    return `起点已设为 ${from.value}，再点击一个节点设为终点（会自动计算）`
-  }
-  return `当前 ${from.value} → ${to.value}，再点任意节点将重新从起点开始选`
-})
+let requestId = 0
+watch([from, to, algorithm], () => {
+  requestId++
+  result.value = null
+  loading.value = false
+}, { flush: 'sync' })
+
+function swapNodes() {
+  const start = from.value
+  from.value = to.value
+  to.value = start
+  onPlan()
+}
 
 function onNodeClick(code) {
   if (!from.value) {
     from.value = code
-    result.value = null
     return
   }
   if (!to.value) {
@@ -416,14 +406,12 @@ function onNodeClick(code) {
       return
     }
     to.value = code
-    result.value = null
     onPlan()
     return
   }
   // 已有一组，重新开始
   from.value = code
   to.value = ''
-  result.value = null
 }
 
 // ---------------- 数据与操作 ----------------
@@ -431,8 +419,8 @@ async function load() {
   loading.value = true
   try {
     const [nodePage, edgePage, h] = await Promise.all([
-      listRoadNodes(),
-      listRoadEdges(),
+      listRoadNodes({ is_active: true }),
+      listRoadEdges({ is_active: true }),
       networkHealth()
     ])
     nodes.value = nodePage.results || []
@@ -454,9 +442,11 @@ async function onPlan() {
     ElMessage.warning('起点与终点相同')
     return
   }
+  const id = ++requestId
   loading.value = true
   try {
-    const data = await shortestPath(from.value, to.value)
+    const data = await shortestPath(from.value, to.value, algorithm.value)
+    if (id !== requestId) return
     if (!data || !data.path || !data.path.length) {
       ElMessage.error('两点之间不可达')
       result.value = null
@@ -466,7 +456,7 @@ async function onPlan() {
   } catch (e) {
     console.error('[PathPlanner] 计算失败', e)
   } finally {
-    loading.value = false
+    if (id === requestId) loading.value = false
   }
 }
 
@@ -490,33 +480,61 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.pp-panel {
+  --pp-ink: #162e58;
+  --pp-subtle: #6b7280;
+  --pp-grid: #eef1f5;
+  --pp-field: #fbfcfd;
+  --pp-rail: #bac6d2;
+  --pp-route: #d47728;
+  --pp-focus: #459fa8;
+  --pp-rim: #fff;
+  --pp-start: #218946;
+  --pp-end: #bc3528;
+  --pp-dock: #117e8b;
+  --pp-charge: #269953;
+  --pp-lane: #8998a8;
+  --pp-tooltip: #162e58;
+}
+html.dark .pp-panel {
+  --pp-ink: var(--paper);
+  --pp-subtle: var(--subtle);
+  --pp-grid: var(--edge);
+  --pp-field: #10191c;
+  --pp-rail: #687d7d;
+  --pp-route: var(--brass);
+  --pp-focus: #a0e7dd;
+  --pp-rim: #10171a;
+  --pp-start: var(--mint);
+  --pp-end: #ff8069;
+  --pp-dock: #81b7e4;
+  --pp-charge: var(--mint);
+  --pp-lane: #a5b5b6;
+  --pp-tooltip: #283d41;
+}
 .pp-head {
+  flex-wrap: wrap;
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
   gap: 16px;
   padding-bottom: 12px;
-  border-bottom: 1px solid #eef1f5;
+  border-bottom: 1px solid var(--pp-grid);
 }
 .pp-title {
   font-size: 18px;
   font-weight: 700;
-  color: #162e58;
-}
-.pp-sub {
-  margin-top: 4px;
-  font-size: 12px;
-  color: #6b7280;
+  color: var(--pp-ink);
 }
 .pp-health {
   display: flex;
   gap: 14px;
   flex-wrap: wrap;
   font-size: 12px;
-  color: #6b7280;
+  color: var(--pp-subtle);
 }
 .pp-health b {
-  color: #162e58;
+  color: var(--pp-ink);
   font-size: 14px;
 }
 .pp-toolbar {
@@ -528,7 +546,7 @@ onMounted(async () => {
 }
 .pp-label {
   font-size: 13px;
-  color: #6b7280;
+  color: var(--pp-subtle);
 }
 .pp-result {
   margin-left: auto;
@@ -538,46 +556,27 @@ onMounted(async () => {
 }
 .pp-result .ok {
   font-size: 14px;
-  color: #162e58;
+  color: var(--pp-ink);
 }
 .pp-result .ok b {
   font-size: 22px;
-  color: #e17b2a;
+  color: var(--pp-route);
   margin: 0 2px;
 }
 .pp-result .dim {
   font-size: 12px;
-  color: #6b7280;
-}
-.pp-hint {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
-  color: #0b7b84;
-  background: #f0f8f9;
-  border: 1px solid #d8ecee;
-  border-radius: 6px;
-  padding: 7px 12px;
-  margin-bottom: 10px;
-}
-.dot-mark {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #0f9da8;
-  flex: 0 0 auto;
+  color: var(--pp-subtle);
 }
 .pp-canvas {
   position: relative;
-  border: 1px solid #eef1f5;
+  border: 1px solid var(--pp-grid);
   border-radius: 10px;
-  background: #fbfcfd;
+  background: var(--pp-field);
   padding: 6px;
 }
 .pp-svg {
   width: 100%;
-  height: 540px;
+  height: clamp(340px, 55vh, 630px);
   display: block;
 }
 .node-g .hit {
@@ -597,7 +596,7 @@ onMounted(async () => {
   flex-wrap: wrap;
   padding: 8px 12px 4px;
   font-size: 12px;
-  color: #6b7280;
+  color: var(--pp-subtle);
 }
 .pp-legend span {
   display: inline-flex;
@@ -611,19 +610,19 @@ onMounted(async () => {
   display: inline-block;
 }
 .dot.lane {
-  background: #9aa7b4;
+  background: var(--pp-lane);
 }
 .dot.dock {
-  background: #0f9da8;
+  background: var(--pp-dock);
 }
 .dot.charger {
-  background: #27ae60;
+  background: var(--pp-charge);
 }
 .line-solid,
 .line-dash {
   width: 22px;
   height: 0;
-  border-top: 2px solid #c9d2dc;
+  border-top: 2px solid var(--pp-rail);
   display: inline-block;
 }
 .line-dash {
@@ -637,29 +636,44 @@ onMounted(async () => {
   display: inline-block;
 }
 .ring.green {
-  border-color: #27ae60;
+  border-color: var(--pp-start);
 }
 .ring.red {
-  border-color: #c0392b;
-}
-.pp-foot {
-  padding-top: 12px;
+  border-color: var(--pp-end);
 }
 .pp-path {
+  margin: 6px 0 12px;
   display: flex;
-  gap: 10px;
-  align-items: flex-start;
+  gap: 14px;
+  align-items: baseline;
+  padding: 8px 12px;
+  border: 1px solid var(--pp-grid);
+  background: var(--pp-field);
+  border-radius: 4px;
 }
+.pp-path .pp-label { flex: none; }
 .pp-codes {
-  font-family: Consolas, Monaco, monospace;
-  font-size: 13px;
-  color: #162e58;
-  word-break: break-all;
+  color: var(--pp-ink);
+  font: 600 14px/1.5 Consolas, monospace;
+  overflow-wrap: anywhere;
 }
-.pp-note {
-  margin-top: 8px;
-  font-size: 12px;
-  color: #6b7280;
-  line-height: 1.7;
+.pp-node-code, .badge-txt {
+  paint-order: stroke;
+  stroke: var(--pp-field);
+  stroke-width: 4px;
+  pointer-events: none;
 }
+.pp-node-code { font: 12px Consolas, monospace; fill: var(--pp-subtle); }
+.pp-exchange { padding: 8px; }
+.node-g .hit:focus-visible { outline: 2px solid var(--pp-focus); }
+html.dark .pp-canvas {
+  background-image: linear-gradient(#638b8616 1px, transparent 1px),
+    linear-gradient(90deg, #638b8616 1px, transparent 1px),
+    radial-gradient(ellipse at center, #1b3133aa, transparent 82%);
+  background-size: 24px 24px, 24px 24px, 100% 100%;
+  box-shadow: inset 0 0 0 4px #202c2f, inset 0 0 0 5px #384448, inset 0 5px 28px #0009;
+  border-radius: 5px;
+}
+html.dark .pp-health b, html.dark .pp-codes { color: var(--brass); }
+html.dark .pp-legend { border-top: 1px solid var(--edge); background: #182327; padding: 10px; }
 </style>

@@ -1,5 +1,5 @@
 <template>
-  <div class="route-page">
+  <div class="sw-page route-page">
     <el-card shadow="never" class="side-card">
       <template #header>
         <div class="side-head">
@@ -8,15 +8,19 @@
         </div>
       </template>
       <div class="side-filter">
-        <el-input v-model="query.search" placeholder="BOM 编码 / 产品" clearable size="small" />
-        <el-select v-model="query.status" placeholder="状态" clearable size="small" style="width: 110px">
+        <el-input v-model="query.search" @input="queueSearch" @keyup.enter="changePage(1)" placeholder="BOM 编码 / 产品" clearable size="small" />
+        <el-select v-model="query.status" @change="changePage(1)" placeholder="状态" clearable size="small" style="width: 110px">
           <el-option label="草稿" value="draft" />
           <el-option label="生效" value="active" />
           <el-option label="停用" value="obsolete" />
         </el-select>
       </div>
-      <el-scrollbar height="calc(100vh - 260px)">
-        <div v-for="b in boms" :key="b.id" class="route-item" :class="{ active: current && current.id === b.id }" @click="selectBom(b)">
+      <el-scrollbar max-height="clamp(175px, calc(100vh - 298px), 70vh)" v-loading="loading">
+        <div v-for="b in boms" :key="b.id" class="route-item" role="button" tabindex="0"
+          :aria-pressed="current?.id === b.id"
+          :class="{ active: current && current.id === b.id }"
+          @click="current = b" @keydown.enter="current = b" @keydown.space.prevent="current = b"
+        >
           <div class="route-line1">
             <span class="route-name">{{ b.product_name }}</span>
             <el-tag size="small" :type="statusType(b.status)">{{ statusLabel(b.status) }}</el-tag>
@@ -26,11 +30,14 @@
             <span>V{{ b.version }} · {{ b.items_count }} 项物料</span>
           </div>
         </div>
-        <el-empty v-if="!boms.length" description="还没有 BOM" :image-size="70" />
+        <el-empty v-if="!loading && !boms.length" description="暂无 BOM" :image-size="70" />
       </el-scrollbar>
+      <el-pagination v-if="total > pageSize" size="small" layout="prev, pager, next"
+        :current-page="page" :page-size="pageSize" :total="total" :pager-count="5"
+        @current-change="changePage" />
     </el-card>
 
-    <el-card shadow="never" class="main-card">
+    <el-card shadow="never" class="main-card" v-loading="loading">
       <template v-if="current">
         <div class="detail-head">
           <div>
@@ -46,7 +53,7 @@
           </div>
         </div>
 
-        <el-table v-loading="loading" :data="current.items || []" border stripe>
+        <el-table :data="current.items || []" border stripe>
           <el-table-column prop="material_code" label="物料编码" width="130" />
           <el-table-column prop="material_name" label="物料名称" width="140" />
           <el-table-column prop="material_uom" label="单位" width="70" align="center" />
@@ -67,9 +74,9 @@
           </el-table-column>
         </el-table>
 
-        <div class="total-line">单件用量合计：<b>{{ totalQty }}</b>（含损耗前）</div>
+        <div class="total-line">单件净用量　<b>{{ totalQty }}</b></div>
       </template>
-      <el-empty v-else description="从左侧选一条 BOM，或点“新建”" />
+      <el-empty v-else-if="!loading" description="暂无物料明细" />
     </el-card>
 
     <el-dialog v-model="bomDialog" title="新建 BOM" width="460px">
@@ -80,7 +87,6 @@
           </el-select>
         </el-form-item>
       </el-form>
-      <div class="dialog-tip">系统自动生成编码 BM-&lt;产品编码&gt;-V&lt;版本&gt;，初始为草稿；同一产品只能有一个生效 BOM。</div>
       <template #footer>
         <el-button @click="bomDialog = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="submitBom">创建</el-button>
@@ -96,7 +102,6 @@
         </el-form-item>
         <el-form-item label="单件用量" prop="qty_per">
           <el-input-number v-model="itemForm.qty_per" :min="0.001" :precision="3" :step="0.1" style="width: 180px" />
-          <span class="form-tip">每 1 件产品消耗量</span>
         </el-form-item>
         <el-form-item label="损耗率(%)">
           <el-input-number v-model="itemForm.loss_rate" :min="0" :max="100" :precision="2" style="width: 180px" />
@@ -117,11 +122,11 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { materialOptions, productOptions } from '@/api/masterdata'
 import {
-  createBom, createBomItem, deleteBomItem, fetchBomItems, fetchBoms,
+  createBom, createBomItem, deleteBomItem, fetchBoms,
   patchBom, patchBomItem,
 } from '@/api/process'
 
@@ -146,33 +151,61 @@ const itemRules = {
 
 const totalQty = computed(() => {
   const items = current.value?.items || []
-  return items.reduce((s, i) => s + Number(i.qty_per || 0), 0).toFixed(3)
+  const byUnit = new Map()
+  for (const item of items) {
+    const unit = item.material_uom || ''
+    byUnit.set(unit, (byUnit.get(unit) || 0) + Number(item.qty_per || 0))
+  }
+  return [...byUnit].map(([unit, qty]) => qty.toFixed(3) + ' ' + unit).join(' · ') || '—'
 })
 
 function statusType(s) { return { draft: 'info', active: 'success', obsolete: 'danger' }[s] || 'info' }
 function statusLabel(s) { return { draft: '草稿', active: '生效', obsolete: '停用' }[s] || s }
 
-async function loadBoms() {
-  const params = { page: 1, page_size: 50, ordering: 'code' }
-  if (query.search) params.search = query.search
-  if (query.status) params.status = query.status
-  const data = await fetchBoms(params)
-  boms.value = data.results || []
-  if (current.value && boms.value.some((b) => b.id === current.value.id)) {
-    await selectBom(boms.value.find((b) => b.id === current.value.id))
+const page = ref(1)
+const pageSize = 30
+const total = ref(0)
+let requestId = 0
+
+async function loadBoms(preferredId = current.value?.id) {
+  clearTimeout(searchTimer)
+  const id = ++requestId
+  loading.value = true
+  try {
+    const { search, status } = query
+    const data = await fetchBoms({ page: page.value, page_size: pageSize, ordering: 'code',
+      search: search?.trim() || undefined, status: status || undefined })
+    if (id !== requestId) return
+    total.value = data.count || 0
+    if (!data.results?.length && page.value > 1) {
+      page.value--
+      return loadBoms(preferredId)
+    }
+    boms.value = data.results || []
+    current.value = boms.value.find(row => row.id === preferredId) || boms.value[0] || null
+  } finally {
+    if (id === requestId) loading.value = false
   }
 }
 
-async function selectBom(row) {
-  loading.value = true
-  try {
-    const data = await fetchBoms({ search: row.code })
-    current.value = (data.results || []).find((b) => b.id === row.id) || row
-    current.value.items = await fetchBomItems(row.id)
-  } finally {
-    loading.value = false
-  }
+function changePage(number) {
+  page.value = number
+  return loadBoms()
 }
+
+function showCreated(row) {
+  query.status = ''
+  query.search = row.code
+  page.value = 1
+  return loadBoms(row.id)
+}
+
+let searchTimer
+function queueSearch() {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => changePage(1), 250)
+}
+onBeforeUnmount(() => clearTimeout(searchTimer))
 
 function openCreateBom() { newBomProduct.value = null; bomDialog.value = true }
 async function submitBom() {
@@ -182,13 +215,12 @@ async function submitBom() {
     const bom = await createBom({ product: newBomProduct.value })
     ElMessage.success('已创建草稿 BOM')
     bomDialog.value = false
-    await loadBoms()
-    await selectBom(bom)
+    await showCreated(bom)
   } finally { saving.value = false }
 }
 
 async function onActivate() {
-  await ElMessageBox.confirm('生效后参与齐套检查与领料，同一产品只能有一个生效 BOM。继续？', '生效确认', { type: 'warning' })
+  await ElMessageBox.confirm('确认启用此 BOM？', '生效确认', { type: 'warning' })
   await patchBom(current.value.id, { status: 'active' })
   ElMessage.success('已生效')
   await loadBoms()
@@ -219,7 +251,6 @@ async function submitItem() {
       ElMessage.success('已添加')
     }
     itemDialog.value = false
-    await selectBom(current.value)
     await loadBoms()
   } finally { saving.value = false }
 }
@@ -227,7 +258,6 @@ async function removeItem(row) {
   await ElMessageBox.confirm(`确认从 BOM 移除「${row.material_code}」？`, '删除确认', { type: 'warning' })
   await deleteBomItem(current.value.id, row.id)
   ElMessage.success('已移除')
-  await selectBom(current.value)
   await loadBoms()
 }
 
@@ -238,23 +268,30 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.route-page { display: flex; gap: 14px; padding: 14px; height: calc(100vh - 56px); box-sizing: border-box; }
-.side-card { width: 330px; flex: none; }
+.route-page { display: flex; gap: 14px; padding: 14px; align-items: flex-start; box-sizing: border-box; }
+.side-card { width: clamp(280px, 25vw, 340px); flex: none; }
 .side-head { display: flex; align-items: center; justify-content: space-between; }
 .side-filter { display: flex; gap: 8px; margin-bottom: 10px; }
 .card-title { font-weight: 600; color: var(--sw-primary); }
-.route-item { padding: 10px; border: 1px solid #e6e8eb; border-radius: 6px; margin-bottom: 8px; cursor: pointer; }
-.route-item:hover { border-color: var(--sw-primary); }
-.route-item.active { border-color: var(--sw-primary); background: #eef3ff; }
+.route-item { padding: 10px; border: 1px solid var(--el-border-color); border-radius: 6px; margin-bottom: 8px; cursor: pointer; }
+.route-item:focus-visible, .route-item:hover { border-color: var(--sw-primary); }
+.route-item.active { border-color: var(--sw-primary); background: var(--el-color-primary-light-9); }
 .route-line1 { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
 .route-name { font-weight: 600; }
-.route-line2 { display: flex; justify-content: space-between; font-size: 12px; color: #8a8f99; }
-.main-card { flex: 1; overflow: auto; }
-.detail-head { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 12px; }
+.route-line2 { display: flex; justify-content: space-between; font-size: 12px; color: var(--el-text-color-secondary); }
+.main-card { flex: 1; min-width: 0; }
+.detail-head { flex-wrap: wrap; gap: 12px; display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 12px; }
 .detail-title { font-size: 16px; font-weight: 600; color: var(--sw-primary); display: flex; align-items: center; gap: 8px; }
-.detail-sub { font-size: 12px; color: #8a8f99; margin-top: 4px; }
-.detail-actions { display: flex; gap: 8px; }
-.total-line { margin-top: 10px; text-align: right; font-size: 13px; color: #606266; }
-.form-tip { margin-left: 10px; font-size: 12px; color: #8a8f99; }
-.dialog-tip { font-size: 12px; color: #8a8f99; }
+.detail-sub { font-size: 12px; color: var(--el-text-color-secondary); margin-top: 4px; }
+.detail-actions { flex-wrap: wrap; display: flex; gap: 8px; }
+.total-line { margin-top: 10px; text-align: right; font-size: 13px; color: var(--el-text-color-regular); }
+.route-item.active { box-shadow: inset 3px 0 var(--sw-primary); }
+.route-line2 { flex-wrap: wrap; gap: 3px; }
+.side-filter .el-select { flex-shrink: 0; }
+.side-card .el-pagination { justify-content: center; margin-top: 12px; }
+@media (max-width: 1030px) {
+  .route-page { flex-direction: column; }
+  .side-card, .main-card { width: 100%; }
+  .side-card :deep(.el-scrollbar__wrap) { max-height: 190px !important; }
+}
 </style>

@@ -117,8 +117,9 @@ class WorkOrderViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'], url_path='auto-assign')
     def auto_assign(self, request, pk=None):
-        """整张工单自动派工。"""
-        return Response(services.auto_assign_operations(self.get_object().id))
+        """整张工单自动派工；strategy=cpsat 做负载均衡，默认 greedy。"""
+        return Response(services.auto_assign_operations(
+            self.get_object().id, strategy=request.data.get('strategy', 'greedy')))
 
     @action(detail=True, methods=['post'],
             url_path=r'operations/(?P<seq>[^/.]+)/assign')
@@ -162,7 +163,11 @@ class SchedulePlanViewSet(viewsets.ModelViewSet):
         plan = services.run_schedule(
             mps_id, start_at=start_at, name=request.data.get('name'),
             frozen_until=request.data.get('frozen_until'),
-            changeover_scale=request.data.get('changeover_scale', 1.0))
+            changeover_scale=request.data.get('changeover_scale', 1.0),
+            solver=request.data.get('solver', 'rule'),
+            time_limit=request.data.get('time_limit', 10),
+            std_hours_scale=request.data.get('std_hours_scale', 1.0),
+            demand_scale=request.data.get('demand_scale', 1.0))
         return Response(SchedulePlanSerializer(plan).data, status=201)
 
     @action(detail=True, methods=['get'])

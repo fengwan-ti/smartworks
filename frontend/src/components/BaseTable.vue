@@ -8,6 +8,7 @@
         :label="col.label"
         :width="col.width"
         :min-width="col.minWidth || 120"
+        :fixed="col.fixed"
         :show-overflow-tooltip="!col.slot"
       >
         <!--
@@ -30,22 +31,23 @@
       :total="total"
       :current-page="page"
       :page-size="pageSize"
-      :page-sizes="[10, 20, 50, 100]"
-      @current-change="onPageChange"
-      @size-change="onSizeChange"
+      :page-sizes="[10, 20, 30, 50, 100]"
+      @current-change="onChange($event, pageSize)"
+      @size-change="onChange(1, $event)"
     />
   </div>
 </template>
 
 <script setup>
-import { ref } from 'vue'
 
 /**
  * 通用分页表格。
  *
  * props：
- *   columns  列定义 [{ prop, label, width?, minWidth?, slot? }]
+ *   columns  列定义 [{ prop, label, width?, minWidth?, slot?, fixed? }]
  *            slot 填了就在页面里用同名具名插槽自定义单元格
+ *            fixed 填 'left' / 'right' 把该列钉住（列多到要横向滚动时，
+ *            编号和操作列不该跟着滚出屏幕）。不填就是原来的行为。
  *   rows / total  数据与总数（父组件负责取数）
  *
  * 事件：change -> { page, pageSize }
@@ -54,13 +56,12 @@ const props = defineProps({
   columns: { type: Array, default: () => [] },
   rows: { type: Array, default: () => [] },
   total: { type: Number, default: 0 },
+  page: { type: Number, default: 1 },
+  pageSize: { type: Number, default: 20 },
   showPagination: { type: Boolean, default: true }
 })
 
 const emit = defineEmits(['change'])
-
-const page = ref(1)
-const pageSize = ref(10)
 
 /** 普通列取值，null 显示空字符串而不是 "null" */
 function display(row, prop) {
@@ -68,14 +69,8 @@ function display(row, prop) {
   return v === null || v === undefined ? '' : v
 }
 
-function onPageChange(value) {
-  page.value = value
-  emit('change', { page: page.value, pageSize: pageSize.value })
-}
-
-function onSizeChange(value) {
-  pageSize.value = value
-  page.value = 1
-  emit('change', { page: page.value, pageSize: pageSize.value })
+function onChange(page, pageSize) {
+  if (pageSize === props.pageSize && page === props.page) return
+  emit('change', { page: pageSize === props.pageSize ? page : 1, pageSize })
 }
 </script>

@@ -44,10 +44,57 @@ class PrecisionLevel(models.TextChoices):
 
 
 class EquipmentStatus(models.TextChoices):
-    """设备状态。台账上的 status 是**当前值**，历史在 eq_equipment_status_log。"""
+    """设备**健康**状态。台账上的 status 是当前值，健康历史由传感器读数推断。
+
+    [别和 EquipmentRunStatus 混用] 这两个是三件不同的事：
+        · EquipmentStatus     健康：这台机器好不好（正常/磨损/异常）
+        · EquipmentRunStatus  运行：这台机器此刻在干什么（跑/待机/停机/换型）
+        · AgvStatus           车辆在干什么
+    OEE 只能用运行状态算，拿健康状态算不出可用率——「磨损」的机器可能仍在跑，
+    「正常」的机器也可能因为待料停了一整天。
+    """
     NORMAL = 'normal', '正常'
     WEARING = 'wearing', '磨损'
     ABNORMAL = 'abnormal', '异常'
+
+
+class EquipmentRunStatus(models.TextChoices):
+    """设备**运行**状态。OEE 的唯一时间来源，记在 eq_equipment_status_log。
+
+    五个值直接对应 OEE 的时间账：
+        plan = run + setup + down + idle          （计划生产时间）
+        A 可用率 = run / plan
+    所以每个值都必须能归到「损失」的某一类，不能有"其它"：
+
+    · run    运行 —— 只有它计入可用时间
+    · setup  换型调机 —— 算计划内损失（换型是排产决定的，可压缩）
+    · down   故障停机 —— 算计划内损失（维修导致）
+    · idle   待机待料 —— 算计划内损失（缺料/等人，管理问题）
+    · off    未排产 —— **不计入计划时间**，不是损失，是本来就没安排生产
+
+    off 与 idle 的差别是整张表最容易错的地方：
+    夜班没人上班记 off，有人上班但没料记 idle。混在一起，A 会被人为拉低。
+    """
+    RUN = 'run', '运行'
+    SETUP = 'setup', '换型调机'
+    DOWN = 'down', '故障停机'
+    IDLE = 'idle', '待机'
+    OFF = 'off', '未排产'
+
+
+class StopReason(models.TextChoices):
+    """停机/待机原因。挂在状态流水上，用来回答「损失到底损在哪」。
+
+    OEE 只能告诉你损失了多少，回答不了为什么；
+    这一列是把「OEE 低」翻译成「该修什么」的唯一入口。
+    """
+    FAULT = 'fault', '设备故障'
+    TOOL_WEAR = 'tool_wear', '刀具磨损'
+    MATERIAL = 'material', '待料'
+    CHANGEOVER = 'changeover', '换型调机'
+    NO_ORDER = 'no_order', '无生产任务'
+    MANPOWER = 'manpower', '缺人'
+    OTHER = 'other', '其它'
 
 
 class RoadNodeType(models.TextChoices):

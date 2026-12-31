@@ -12,7 +12,9 @@ import sys
 
 sys.stdout.reconfigure(encoding='utf-8')
 
-ROOT = r'C:\Users\Lenovo\Desktop\制造系统软件开发\SmartWorks'
+# 2026-12-14（D）：原来写死在 A 的桌面上，换台机器直接 import 失败（看起来像脚本坏了）。
+# 改成按脚本位置推仓库根，谁跑都一样。
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BE = os.path.join(ROOT, 'backend')
 FE = os.path.join(ROOT, 'frontend', 'src', 'router')
 sys.path.insert(0, BE)
