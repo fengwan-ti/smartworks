@@ -234,8 +234,8 @@ except Exception as e:                                             # noqa: BLE00
 # 其余任务的指标来自各自实验文件/交付单，脚本只校验「文档是否一致」
 M['metrics_from_docs'] = {
     'agv_makespan': '约 −62%（866.7~878.7 s → 327.1 s）',
-    'schedule_cpsat': '171 h → 118.25 h（−30.8%，演示数据）',
-    'agv_cpsat': 'makespan −1.2%，空驶 −17.8%',
+    'schedule_cpsat': '171 h → 118.25 h（−30.8%）；候选版复测 OPTIMAL，目标=下界=7095000',
+    'agv_cpsat': '候选版复测（6 单）：与贪心同分 327.1 s / 89434 mm（历史 −17.8% 未复现）',
     'forecast_mape': '单产品最优 2.49%；六产品均值 3.66%→3.22%',
     'vision_t4': '二分类 acc 87.16% / F1 0.9167 / 漏检 3.86%',
     'vision_t5': 'recall@IoU0.5 = 0.11',
