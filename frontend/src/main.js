@@ -10,6 +10,7 @@ import App from './App.vue'
 import router from './router'
 import './assets/styles/index.css'
 import './assets/styles/forge.css'
+import './assets/styles/themes.css'
 
 const app = createApp(App)
 

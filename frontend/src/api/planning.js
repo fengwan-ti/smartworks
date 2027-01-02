@@ -9,6 +9,7 @@ export function fetchPlans(params) { return request.get('/planning/schedule-plan
 export function fetchPlan(id) { return request.get(`/planning/schedule-plans/${id}/`) }
 export function runSchedule(data) { return request.post('/planning/schedule-plans/run/', data) }
 export function fetchPlanGantt(id) { return request.get(`/planning/schedule-plans/${id}/gantt/`) }
+export function fetchPlanExplanations(id) { return request.get(`/planning/schedule-plans/${id}/explanations/`) }
 export function confirmPlan(id) { return request.post(`/planning/schedule-plans/${id}/confirm/`) }
 
 export function fetchEquipments(params) { return request.get('/equipment/equipments/', { params }) }

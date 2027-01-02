@@ -1,5 +1,6 @@
 <template>
   <div class="login-wrap">
+      <div class="brand-universal"><BrandLogo /></div>
     <header class="forge-only masthead">
       <svg viewBox="0 0 52 52" width="46" height="46" fill="none" stroke="currentColor" aria-hidden="true">
         <path stroke-width="3" d="M26 2 47 14v24L26 50 5 38V14Z"/>
@@ -158,6 +159,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/store/user'
 import { forgeTheme } from '@/composables/useMotion'
+import BrandLogo from '@/components/BrandLogo.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -214,6 +216,12 @@ async function onSubmit() {
 </script>
 
 <style scoped>
+.brand-universal { display: none; padding: 14px 0 0 6px; color: var(--sw-primary, #1f3864); }
+html[data-theme='tech'] .brand-universal,
+html[data-theme='platinum'] .brand-universal,
+html[data-theme='cute'] .brand-universal,
+html[data-theme='classic'] .brand-universal { display: block; }
+.brand-universal :deep(.brand-name) { font-size: 18px; }
 .forge-only { display: none; }
 .assembly { display: contents; }
 .login-wrap {

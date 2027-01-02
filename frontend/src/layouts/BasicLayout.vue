@@ -3,23 +3,16 @@
     <button v-if="navOpen" class="nav-scrim" type="button" aria-label="关闭菜单" @click="navOpen = false" />
     <el-aside id="main-nav" width="208px" class="layout-aside" :class="{ open: navOpen }">
       <router-link class="layout-logo" to="/dashboard">
-        <svg v-if="forgeTheme" width="34" height="34" viewBox="-20 -20 40 40" aria-hidden="true">
-          <g fill="currentColor">
-            <path v-for="i in 12" :key="i" :transform="'rotate('+ i * 30 +')'" d="M-3-13 -2-19 2-19 3-13Z"/>
-            <circle r="14" fill="none" stroke="currentColor" stroke-width="4"/>
-            <path fill-rule="evenodd" d="M0-10 9-5V5L0 10 -9 5V-5Z M0-5 4-2V2L0 5 -4 2V-2Z"/>
-          </g>
-        </svg>
-        SmartWorks
+        <BrandLogo compact />
       </router-link>
       <el-menu
         :default-active="route.path"
         router
         unique-opened
         @select="navOpen = false"
-        :background-color="forgeTheme ? '#152024' : '#1f3864'"
-        :text-color="forgeTheme ? '#c3ccc7' : '#c9d3e6'"
-        :active-text-color="forgeTheme ? '#ffcf83' : '#ffffff'"
+        :background-color="menuColors.bg"
+        :text-color="menuColors.text"
+        :active-text-color="menuColors.active"
       >
         <template v-for="({ item, heading }) in menus" :key="item.code">
           <li v-if="heading" class="nav-heading" role="presentation">{{ heading }}</li>
@@ -60,10 +53,20 @@
             <el-switch size="small" :model-value="!reducedMotion" :disabled="systemReduced"
               aria-label="界面动效" @change="setMotion" />
           </label>
-          <button type="button" class="theme-toggle" :aria-label="forgeTheme ? '经典浅色' : '机械朋克'" @click="toggleTheme">
-            <el-icon><Sunny v-if="forgeTheme" /><Setting v-else /></el-icon>
-            <span>{{ forgeTheme ? '经典浅色' : '机械朋克' }}</span>
-          </button>
+          <el-dropdown trigger="click" @command="onTheme">
+              <button type="button" class="theme-toggle" :aria-label="'切换主题：' + themeLabel">
+                <el-icon><Brush /></el-icon>
+                <span>{{ themeLabel }}</span>
+              </button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item v-for="t in THEMES" :key="t.key" :command="t.key"
+                    :disabled="t.key === theme">
+                    {{ t.label }}<span class="theme-hint">{{ t.hint }}</span>
+                  </el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
         </div>
         <el-dropdown @command="onCommand">
           <span class="layout-user">
@@ -99,11 +102,29 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/store/user'
 import AvatarView from '@/components/AvatarView.vue'
-import { forgeTheme, reducedMotion, setMotion, systemReduced, toggleTheme } from '@/composables/useMotion'
+import { THEMES, theme, themeLabel, setTheme, forgeTheme, reducedMotion, setMotion, systemReduced } from '@/composables/useMotion'
+import BrandLogo from '@/components/BrandLogo.vue'
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+
+// 菜单配色随主题走：原来只有「暗(forge)/亮(classic)」两套，现在五套主题各一组
+const menuColors = computed(() => {
+  const map = {
+    forge: { bg: '#152024', text: '#c3ccc7', active: '#ffcf83' },
+    tech: { bg: '#0a1424', text: '#9fb9d6', active: '#22d3ee' },
+    classic: { bg: '#1f3864', text: '#c9d3e6', active: '#ffffff' },
+    platinum: { bg: '#14110c', text: '#e8dcc0', active: '#d4af37' },
+    cute: { bg: '#fff0f6', text: '#8b4a6b', active: '#d94f7e' },
+  }
+  return map[theme.value] || map.classic
+})
+
+function onTheme(key) {
+  setTheme(key)
+  ElMessage.success('已切换主题：' + (THEMES.find((t) => t.key === key) || {}).label)
+}
 
 const main = ref()
 const navOpen = ref(false)
@@ -270,6 +291,7 @@ async function onCommand(command) {
   .layout-header { padding-inline: 7px; }
   .layout-title { white-space: nowrap; }
 }
+.theme-hint { margin-left: 8px; font-size: 11px; color: #9aa7b4; }
 .layout-avatar {
   margin-right: 6px;
 }

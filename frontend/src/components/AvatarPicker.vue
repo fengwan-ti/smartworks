@@ -17,7 +17,9 @@
           :value="key"
         />
       </el-select>
-    </div>
+      <el-checkbox v-model="innerFollow" size="small" @change="onFollowChange"
+        title="开启后头像背景色随当前主题变化">背景随主题</el-checkbox>
+      </div>
 
     <!-- 右：维度标签 + 当前维度的选项网格 -->
     <div class="options-col">
@@ -36,6 +38,9 @@
       <div v-if="currentDim" class="option-grid">
         <!-- 颜色维度：色块 -->
         <template v-if="currentDim.type === 'color'">
+          <div v-if="currentDim.key === 'backgroundColor' && innerFollow" class="follow-tip">
+            背景已随主题联动（当前主题色）。点下面任一色块可改为自定义背景。
+          </div>
           <span
             v-for="c in currentDim.values"
             :key="c"
@@ -103,6 +108,8 @@ const emit = defineEmits(['update:styleKey', 'update:config', 'change'])
 const innerStyle = ref(props.styleKey || DEFAULT_STYLE)
 const innerConfig = ref(normalize(innerStyle.value, props.config))
 const activeDim = ref('')
+// 背景是否随主题（默认跟随；旧配置没有 followTheme 字段也按跟随处理，与 AvatarView 一致）
+const innerFollow = ref(props.config?.followTheme !== false)
 
 const dims = computed(() => dimensions(innerStyle.value))
 
@@ -120,6 +127,7 @@ watch(dims, (list) => {
 // 外部配置变了（比如切换账号）要同步进来
 watch(() => props.config, (v) => {
   innerConfig.value = normalize(innerStyle.value, v)
+  innerFollow.value = v?.followTheme !== false
 }, { deep: true })
 watch(() => props.styleKey, (v) => {
   innerStyle.value = v || DEFAULT_STYLE
@@ -127,8 +135,14 @@ watch(() => props.styleKey, (v) => {
 
 function emitChange() {
   emit('update:styleKey', innerStyle.value)
-  emit('update:config', JSON.parse(JSON.stringify(innerConfig.value)))
-  emit('change', { style: innerStyle.value, config: innerConfig.value })
+  const cfg = JSON.parse(JSON.stringify(innerConfig.value))
+  cfg.followTheme = innerFollow.value
+  emit('update:config', cfg)
+  emit('change', { style: innerStyle.value, config: cfg })
+}
+
+function onFollowChange() {
+  emitChange()
 }
 
 function pickEnum(v) {
@@ -137,6 +151,8 @@ function pickEnum(v) {
 }
 
 function pickColor(c) {
+  // 用户手动挑了背景色 → 关闭「背景随主题」，否则挑了也不生效
+  if (currentDim.value.key === 'backgroundColor') innerFollow.value = false
   innerConfig.value = { ...innerConfig.value, [currentDim.value.key]: [c] }
   emitChange()
 }
@@ -168,6 +184,15 @@ function onStyleChange() {
 </script>
 
 <style scoped>
+.follow-tip {
+  grid-column: 1 / -1;
+  font-size: 11px;
+  color: #0b7b84;
+  background: #eef8f8;
+  padding: 4px 8px;
+  border-radius: 6px;
+  margin-bottom: 2px;
+}
 .picker {
   display: flex;
   gap: 18px;

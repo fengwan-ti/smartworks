@@ -977,7 +977,8 @@ def _schedulable_agvs(agv_codes=None):
 
 
 def build_schedule(*, agv_codes=None, limit=50, task_codes=None,
-                   solver='greedy', time_limit=5):
+                   solver='greedy', time_limit=5,
+                   time_windows=None, charging=None):
     """算一套调度方案（**只算不下发**）。
 
     返回的 kpi 里同时带基线与优化方案的指标 -- 页面上一左一右两个数字，
@@ -1011,6 +1012,52 @@ def build_schedule(*, agv_codes=None, limit=50, task_codes=None,
         )
 
     dist = matrix_as_dict()
+
+    # 时间窗：{任务code: {"earliest": 秒, "latest": 秒}}，相对排程起点
+    windows = {}
+    if time_windows:
+        if not isinstance(time_windows, dict):
+            raise BizError(14505, 'time_windows 必须是 {任务编号: {earliest, latest}} 对象')
+        for code, win in time_windows.items():
+            if not isinstance(win, dict):
+                raise BizError(14505, f'time_windows[{code}] 必须是对象')
+            item = {}
+            for k in ('earliest', 'latest'):
+                if win.get(k) is not None:
+                    try:
+                        v = float(win[k])
+                    except (TypeError, ValueError):
+                        raise BizError(14505, f'time_windows[{code}].{k} 必须是数字') from None
+                    if v < 0:
+                        raise BizError(14505, f'time_windows[{code}].{k} 不能为负')
+                    item[k] = v
+            if item:
+                windows[code] = item
+
+    # 充电：{"threshold": 20, "seconds": 1800, "charger_node": "N005"}
+    charge_cfg = None
+    if charging:
+        if not isinstance(charging, dict):
+            raise BizError(14505, 'charging 必须是对象')
+        try:
+            threshold = float(charging.get('threshold', 20.0))
+            seconds = float(charging.get('seconds', 1800.0))
+        except (TypeError, ValueError):
+            raise BizError(14505, 'charging.threshold / seconds 必须是数字') from None
+        if not 0 <= threshold < 100:
+            raise BizError(14505, 'charging.threshold 必须在 [0, 100) 之间')
+        if seconds <= 0:
+            raise BizError(14505, 'charging.seconds 必须大于 0')
+        node_code = charging.get('charger_node')
+        if not node_code:
+            raise BizError(14505, 'charging.charger_node 必填（充电桩所在节点编码）')
+        if not RoadNode.objects.filter(code=node_code).exists():
+            raise BizError(14502, f'充电桩节点 {node_code} 不存在')
+        charge_cfg = {
+            'threshold': threshold, 'seconds': seconds, 'node': node_code,
+            'full_range_mm': AGV_FULL_RANGE_MM,
+        }
+
     task_payload = [{
         'code': t.code,
         'from': t.from_node.code,
@@ -1032,6 +1079,7 @@ def build_schedule(*, agv_codes=None, limit=50, task_codes=None,
         agvs=agv_payload, tasks=task_payload, dist=dist,
         full_range_mm=AGV_FULL_RANGE_MM, battery_reserve=AGV_BATTERY_RESERVE,
         solver=solver, time_limit=time_limit,
+        windows=windows or None, charge=charge_cfg,
     )
 
     # 把任务的可读信息补回去（算法只认 code，页面要显示"从哪到哪、多少件"）

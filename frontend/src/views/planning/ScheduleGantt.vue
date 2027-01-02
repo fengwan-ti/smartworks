@@ -89,6 +89,40 @@
             </el-table>
           </div>
         </div>
+
+        <el-divider content-position="left">逐道工序选择说明</el-divider>
+        <div class="explain-hint">为什么这道工序排到这台设备：候选设备、当前负载、换型来源与计划时段。</div>
+        <el-table :data="explanations" border size="small" max-height="340">
+          <el-table-column prop="work_order" label="工单" width="118" />
+          <el-table-column prop="seq" label="序" width="46" />
+          <el-table-column prop="step_label" label="工序" width="104" />
+          <el-table-column label="选中设备" width="150">
+            <template #default="{ row }">
+              <span v-if="row.is_equipment_free">—（不占设备）</span>
+              <span v-else>{{ row.equipment_code }} {{ row.equipment_name }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="候选设备（负载）" min-width="210">
+            <template #default="{ row }">
+              <span v-if="row.is_equipment_free">人工 / 外协</span>
+              <template v-else>
+                <span v-for="c in row.candidates" :key="c.equipment_id" class="cand"
+                  :class="{ chosen: c.chosen }">{{ c.code }}（{{ c.load_pct }}%）</span>
+              </template>
+            </template>
+          </el-table-column>
+          <el-table-column label="换型" width="82">
+            <template #default="{ row }">
+              {{ row.changeover_minutes ? row.changeover_minutes + ' 分' : '—' }}
+            </template>
+          </el-table-column>
+          <el-table-column label="为什么" min-width="280">
+            <template #default="{ row }">
+              <div>{{ row.reason }}</div>
+              <div v-for="(t, i) in row.notes" :key="i" class="explain-note">{{ t }}</div>
+            </template>
+          </el-table-column>
+        </el-table>
       </template>
       <el-empty v-else description="暂无排产方案" />
     </div>
@@ -104,7 +138,8 @@ import { STEP_LABEL } from '@/views/production/stepLabels'
 import { fetchMpsList } from '@/api/order'
 import {
   autoAssignWorkOrder, confirmPlan, deriveTransportTasks, fetchEquipments,
-  fetchPlanGantt, fetchPlans, fetchTransportLegs, fetchWorkOrders, runSchedule,
+  fetchPlanExplanations, fetchPlanGantt, fetchPlans, fetchTransportLegs,
+  fetchWorkOrders, runSchedule,
 } from '@/api/planning'
 
 const COLORS = {
@@ -138,6 +173,7 @@ const visibleSteps = computed(() => [...new Set(bars.value.map(b => b.step_type)
 const chartHeight = computed(() => Math.max(210, Math.min(620, new Set(bars.value.map(b => b.work_order)).size * 34 + 74)))
 const workOrders = ref([])
 const loadRows = ref([])
+const explanations = ref([])
 const chartEl = ref(null)
 let chart = null
 
@@ -185,6 +221,13 @@ async function showPlan(p) {
   loadRows.value = Object.entries(p.kpi.equipment_load || {}).map(([id, load]) => ({
     name: eqMap[id] || `设备#${id}`, load,
   }))
+  // 逐道工序选择说明；接口失败不影响甘特图展示
+  try {
+    const data = await fetchPlanExplanations(p.id)
+    explanations.value = data.explanations || []
+  } catch (e) {
+    explanations.value = []
+  }
   await nextTick()
   renderChart()
 }
@@ -285,6 +328,10 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.explain-hint { font-size: 12px; color: #8a94a6; margin-bottom: 8px; }
+.cand { display: inline-block; padding: 1px 6px; margin: 1px 4px 1px 0; border: 1px solid var(--el-border-color-lighter, #dfe3e8); border-radius: 10px; font-size: 12px; color: #4a5a70; }
+.cand.chosen { border-color: #0b7b84; background: #eef8f8; color: #0b7b84; font-weight: 600; }
+.explain-note { font-size: 12px; color: #8a94a6; line-height: 1.5; }
 .head, .plan-line, .actions, .plan-actions, .gantt-title {
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
 }

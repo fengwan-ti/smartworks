@@ -381,6 +381,8 @@ class AgvScheduleView(APIView):
             limit=data['limit'],
             solver=request.data.get('solver', 'greedy'),
             time_limit=request.data.get('time_limit', 5),
+            time_windows=request.data.get('time_windows') or None,
+            charging=request.data.get('charging') or None,
         )
 
         if data['apply']:
@@ -392,11 +394,20 @@ class AgvScheduleView(APIView):
 
     def get(self, request):
         """浏览器直接看方案用（不写库，方便联调时反复刷新）。"""
+        import json as _json
+        tw_raw = request.query_params.get('time_windows')
+        ch_raw = request.query_params.get('charging')
+        try:
+            tw = _json.loads(tw_raw) if tw_raw else None
+            ch = _json.loads(ch_raw) if ch_raw else None
+        except ValueError:
+            raise BizError(14505, 'time_windows / charging 不是合法 JSON') from None
         result = services.build_schedule(
             agv_codes=request.query_params.getlist('agv_codes') or None,
             limit=int(request.query_params.get('limit') or 50),
             solver=request.query_params.get('solver', 'greedy'),
             time_limit=int(request.query_params.get('time_limit') or 5),
+            time_windows=tw, charging=ch,
         )
         return Response(result)
 

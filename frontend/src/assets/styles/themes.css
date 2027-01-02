@@ -1,0 +1,162 @@
+/* 三套新主题的 CSS 变量：科技深色 tech / 白金黑金 platinum / 可爱 cute
+ *
+ * 做法：只覆盖 Element Plus 的 CSS 变量 + 少数布局类，
+ * 页面组件里大部分颜色本来就来自 var(--el-*)，所以不用逐页改。
+ * 机械深色(forge)与经典浅色(classic)仍在 forge.css 与 index.css 里。
+ */
+
+/* ---------------- 科技深色：深蓝底 + 青色主色 ---------------- */
+html[data-theme="tech"] {
+  --sw-page-bg: #081221;
+  --sw-primary: #22d3ee;
+  --sw-card-bg: #0e1c31;
+  --sw-card-border: #1d3a5c;
+  --sw-title: #e6f1ff;
+  --el-color-primary: #22d3ee;
+  --el-color-primary-light-3: #5ae2f2;
+  --el-color-primary-light-5: #2f9db3;
+  --el-color-primary-light-7: #1f5d70;
+  --el-color-primary-light-8: #1a4254;
+  --el-color-primary-light-9: #10293a;
+  --el-color-primary-dark-2: #67e8f9;
+  --el-color-success: #34d399;
+  --el-color-success-light-8: #1d5544;
+  --el-color-success-light-9: #10312a;
+  --el-color-warning: #fbbf24;
+  --el-color-warning-light-8: #5c4a1c;
+  --el-color-warning-light-9: #302814;
+  --el-color-danger: #f87171;
+  --el-color-danger-light-8: #5a2b2b;
+  --el-color-danger-light-9: #331b1b;
+  --el-color-info: #94a3b8;
+  --el-color-info-light-8: #324157;
+  --el-color-info-light-9: #1a2638;
+  --el-text-color-primary: #e6f1ff;
+  --el-text-color-regular: #c3d4ea;
+  --el-text-color-secondary: #8fa3bf;
+  --el-text-color-placeholder: #6b7f9c;
+  --el-bg-color: #111c2e;
+  --el-bg-color-overlay: #16233a;
+  --el-bg-color-page: var(--sw-page-bg);
+  --el-fill-color: #1a2942;
+  --el-fill-color-light: #172640;
+  --el-fill-color-lighter: #142036;
+  --el-fill-color-blank: #0f1a2c;
+  --el-border-color: #2c4262;
+  --el-border-color-light: #22344f;
+  --el-border-color-lighter: #1b2b44;
+  --el-fill-color-dark: #263a58;
+  --el-fill-color-darker: #2c4368;
+  --el-border-color-extra-light: #1a2942;
+  --el-mask-color-extra-light: #0a1424cc;
+  --el-mask-color: #02080fb8;
+  color: var(--el-text-color-primary);
+  scrollbar-color: #2c4262 #081221;
+}
+html[data-theme="tech"] .layout-aside {
+  background: linear-gradient(180deg, #070f1c, #0c1729);
+  border-right: 1px solid #1d3a5c;
+}
+html[data-theme="tech"] .layout-logo { color: #22d3ee; border-bottom: 1px solid #1d3a5c; }
+html[data-theme="tech"] .layout-header { background: #0b1626; border-bottom: 1px solid #1d3a5c; }
+html[data-theme="tech"] .layout-title { color: #bfe9f5; }
+html[data-theme="tech"] .layout-title::before { background: #22d3ee; }
+html[data-theme="tech"] .layout-tools { color: #9fb9d6; }
+html[data-theme="tech"] :is(.sw-card, .sw-metric, .sw-toolbar--card) {
+  background: var(--sw-card-bg);
+  border-color: var(--sw-card-border);
+}
+
+/* ---------------- 白金黑金：象牙白底 + 金色主色 + 深色侧栏 ---------------- */
+html[data-theme="platinum"] {
+  --sw-page-bg: #f7f3ea;
+  --sw-primary: #a8842c;
+  --sw-card-bg: #fffdf8;
+  --sw-card-border: #e4d7ba;
+  --sw-title: #2a2418;
+  --el-color-primary: #a8842c;
+  --el-color-primary-light-3: #c2a25a;
+  --el-color-primary-light-5: #d0b581;
+  --el-color-primary-light-7: #e2d2b1;
+  --el-color-primary-light-8: #ebe0c9;
+  --el-color-primary-light-9: #f5eee0;
+  --el-color-primary-dark-2: #866a1f;
+  --el-color-success: #3f8f6a;
+  --el-color-warning: #c08a2b;
+  --el-color-danger: #b54a3a;
+  --el-color-info: #7c7468;
+  --el-text-color-primary: #2a2418;
+  --el-text-color-regular: #4a4234;
+  --el-text-color-secondary: #8a7f6c;
+  --el-text-color-placeholder: #a99d88;
+  --el-bg-color: #fffdf8;
+  --el-bg-color-overlay: #fffdf8;
+  --el-bg-color-page: var(--sw-page-bg);
+  --el-fill-color: #f2ead9;
+  --el-fill-color-light: #f7f1e4;
+  --el-fill-color-lighter: #faf6ec;
+  --el-fill-color-blank: #fffdf8;
+  --el-border-color: #d9c9a8;
+  --el-border-color-light: #e4d7ba;
+  --el-border-color-lighter: #ece3cf;
+  color: var(--el-text-color-primary);
+}
+html[data-theme="platinum"] .layout-aside {
+  background: linear-gradient(180deg, #17130c, #211a10);
+  border-right: 1px solid #3a2f1c;
+}
+html[data-theme="platinum"] .layout-logo { color: #d4af37; border-bottom: 1px solid #3a2f1c; }
+html[data-theme="platinum"] .layout-header { background: #fffdf8; border-bottom: 1px solid #e4d7ba; }
+html[data-theme="platinum"] .layout-title { color: #2a2418; }
+html[data-theme="platinum"] .layout-title::before { background: #a8842c; }
+html[data-theme="platinum"] :is(.sw-card, .sw-metric, .sw-toolbar--card) {
+  background: var(--sw-card-bg);
+  border-color: var(--sw-card-border);
+}
+
+/* ---------------- 可爱：粉嫩底 + 粉主色 + 圆角 ---------------- */
+html[data-theme="cute"] {
+  --sw-page-bg: #fff6fa;
+  --sw-primary: #f06292;
+  --sw-card-bg: #ffffff;
+  --sw-card-border: #ffd6e7;
+  --sw-title: #6d3a56;
+  --el-color-primary: #f06292;
+  --el-color-primary-light-3: #f486ab;
+  --el-color-primary-light-5: #f7a6c1;
+  --el-color-primary-light-7: #fac6d8;
+  --el-color-primary-light-8: #fcd7e4;
+  --el-color-primary-light-9: #feeaf2;
+  --el-color-primary-dark-2: #d94f7e;
+  --el-color-success: #4caf7d;
+  --el-color-warning: #f0a04b;
+  --el-color-danger: #ef6b6b;
+  --el-color-info: #9a8aa0;
+  --el-text-color-primary: #5c3550;
+  --el-text-color-regular: #6d4a62;
+  --el-text-color-secondary: #9a7f92;
+  --el-text-color-placeholder: #b9a3b3;
+  --el-bg-color: #ffffff;
+  --el-bg-color-overlay: #ffffff;
+  --el-bg-color-page: var(--sw-page-bg);
+  --el-fill-color: #fbe9f2;
+  --el-fill-color-light: #fdf1f7;
+  --el-fill-color-lighter: #fef6fa;
+  --el-fill-color-blank: #ffffff;
+  --el-border-color: #f3c8dd;
+  --el-border-color-light: #f8d9e8;
+  --el-border-color-lighter: #fce8f2;
+  color: var(--el-text-color-primary);
+}
+html[data-theme="cute"] .layout-aside {
+  background: linear-gradient(180deg, #fff0f6, #ffe4ef);
+  border-right: 1px solid #f8d9e8;
+}
+html[data-theme="cute"] .layout-logo { color: #d94f7e; border-bottom: 1px solid #f8d9e8; }
+html[data-theme="cute"] .layout-header { background: #fff; border-bottom: 1px solid #f8d9e8; }
+html[data-theme="cute"] .layout-title { color: #6d3a56; }
+html[data-theme="cute"] .layout-title::before { background: #f06292; }
+html[data-theme="cute"] :is(.sw-card, .sw-metric, .sw-toolbar--card, .el-card) { border-radius: 16px; }
+html[data-theme="cute"] .el-button { border-radius: 14px; }
+html[data-theme="cute"] .el-input__wrapper,
+html[data-theme="cute"] .el-select__wrapper { border-radius: 12px; }

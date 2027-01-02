@@ -228,6 +228,9 @@ class ScheduleRequestSerializer(serializers.Serializer):
     )
     limit = serializers.IntegerField(required=False, default=50, min_value=1, max_value=200)
     apply = serializers.BooleanField(required=False, default=False)
+    # 时间窗：{任务code: {"earliest": 秒, "latest": 秒}}；充电：{threshold, seconds, charger_node}
+    time_windows = serializers.JSONField(required=False, default=None)
+    charging = serializers.JSONField(required=False, default=None)
 
 
 class SchedulePlanSerializer(serializers.ModelSerializer):

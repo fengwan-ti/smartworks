@@ -178,6 +178,21 @@ class SchedulePlanViewSet(viewsets.ModelViewSet):
             'bars': services.plan_gantt(plan),
         })
 
+    @action(detail=True, methods=['get'])
+    def explanations(self, request, pk=None):
+        """逐道工序选择说明：为什么把这道工序排到这台设备（不是求解器证明，是可核对依据）。"""
+        from .explain import explain_plan
+
+        plan = self.get_object()
+        kpi = plan.kpi or {}
+        return Response({
+            'plan': plan.id,
+            'strategy': plan.strategy,
+            'solver': kpi.get('solver', 'rule'),
+            'solver_info': kpi.get('solver_info'),
+            'explanations': explain_plan(plan),
+        })
+
     @action(detail=True, methods=['get'], url_path='transport-tasks')
     def transport_tasks(self, request, pk=None):
         """转序搬运 leg：给 D 的 from-operation 批量派生（B 只读排产结果）。"""

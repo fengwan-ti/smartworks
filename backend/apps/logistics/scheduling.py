@@ -28,6 +28,11 @@ DEFAULT_BATTERY_RESERVE = 10.0
 # 满电续航（毫米）。与 services.AGV_FULL_RANGE_MM 一致：5 km = 5,000,000 mm。
 DEFAULT_FULL_RANGE_MM = 5_000_000
 
+# 充电：电量低于阈值时先去充电桩；充一次固定时长（演示值 30 分钟）。
+# 为什么用「阈值」而不是「跑不动才充」：现场不会让车跑到 0%，留余量才说得通。
+DEFAULT_CHARGE_THRESHOLD = 20.0
+DEFAULT_CHARGE_SECONDS = 1800.0
+
 
 def _d(dist, a, b):
     """查距离。约定不可达为 None（与距离矩阵一致），这里转成 inf 参与比较。"""
@@ -38,38 +43,93 @@ def _d(dist, a, b):
 
 
 def _route_metrics(route, start_node, dist, speed, handling_seconds,
-                   begin_at=0.0):
+                   begin_at=0.0, windows=None, charge=None):
     """算一条任务序列的里程与时间轴。
 
     route: [{"code","from","to","weight",...}, ...]
-    返回 dict：empty_mm / loaded_mm / elapsed_s / legs（每条任务的起止秒数）
+    返回 dict：empty_mm / loaded_mm / elapsed_s / legs / wait_s / late_s /
+               charge_events / battery_end
 
     空驶里程是**逐段**累加的：上一条任务卸完在哪，这一条就从那儿空驶过去。
     所以「任务顺序」直接决定空驶率 -- 这就是任务 1 优化的目标。
+
+    **时间窗（windows）**：{任务 code: {"earliest": 秒, "latest": 秒}}，相对起点。
+      早到就等（wait_s），超过 latest 记 late_s。不直接丢弃任务 ——
+      丢弃后人看不懂「为什么这条没排上」，迟到至少能看见。
+    **充电（charge）**：{"threshold": 20, "seconds": 1800, "node": "CHG",
+                        "full_range_mm": 5000000, "start_battery": 80}
+      每段跑完按里程扣电；下一段跑完会低于阈值就先去充电桩：
+      去桩里程算空驶、充电时间算停等。多车共用一个桩的**排队**在
+      plan_multi_agv 的汇总阶段用 _resolve_charge_queue 处理。
     """
     cur = start_node
     empty_mm = 0.0
     loaded_mm = 0.0
     clock = begin_at
     legs = []
+    wait_s = late_s = 0.0
+    charge_events = []
+    battery = None
+    full_range = threshold = charge_secs = 0.0
+    charger = None
+    if charge:
+        battery = float(charge.get('start_battery', 100.0))
+        full_range = float(charge.get('full_range_mm') or DEFAULT_FULL_RANGE_MM)
+        threshold = float(charge.get('threshold', DEFAULT_CHARGE_THRESHOLD))
+        charge_secs = float(charge.get('seconds', DEFAULT_CHARGE_SECONDS))
+        charger = charge.get('node')
+
     for task in route:
+        win = (windows or {}).get(task['code']) or {}
+        earliest = win.get('earliest')
+        latest = win.get('latest')
+        if earliest is not None and clock < float(earliest):
+            wait_s += float(earliest) - clock
+            clock = float(earliest)
+
         empty = _d(dist, cur, task['from'])
         loaded = _d(dist, task['from'], task['to'])
         if empty == inf or loaded == inf:
             return None                      # 不可达：整条序列作废，不返回半条
 
+        # 电量不足 → 先去充电桩：来回都算空驶，充电时间算停等
+        if charge and charger:
+            need_pct = (empty + loaded) / full_range * 100.0
+            if battery - need_pct < threshold:
+                to_charger = _d(dist, cur, charger)
+                from_charger = _d(dist, charger, task['from'])
+                if to_charger == inf or from_charger == inf:
+                    return None
+                arrive = clock + to_charger / float(speed)
+                clock = arrive + charge_secs
+                empty_mm += to_charger
+                empty = from_charger
+                battery = 100.0
+                charge_events.append({
+                    'before_task': task['code'],
+                    'arrive_s': round(arrive - begin_at, 1),
+                    'start_s': round(arrive - begin_at, 1),
+                    'end_s': round(clock - begin_at, 1),
+                    'seconds': charge_secs,
+                    'queue_wait_s': 0.0,
+                })
+
         leg_start = clock
         clock += (empty + loaded) / float(speed) + handling_seconds
         empty_mm += empty
         loaded_mm += loaded
+        if charge and charger:
+            battery = max(0.0, battery - (empty + loaded) / full_range * 100.0)
+        if latest is not None and clock - begin_at > float(latest):
+            late_s += (clock - begin_at) - float(latest)
         legs.append({
             'task_code': task['code'],
             'from': task['from'],
             'to': task['to'],
             'empty_mm': int(empty),
             'loaded_mm': int(loaded),
-            'start_s': round(leg_start, 1),
-            'end_s': round(clock, 1),
+            'start_s': round(leg_start - begin_at, 1),
+            'end_s': round(clock - begin_at, 1),
         })
         cur = task['to']
 
@@ -78,10 +138,15 @@ def _route_metrics(route, start_node, dist, speed, handling_seconds,
         'loaded_mm': int(loaded_mm),
         'elapsed_s': round(clock - begin_at, 1),
         'legs': legs,
+        'wait_s': round(wait_s, 1),
+        'late_s': round(late_s, 1),
+        'charge_events': charge_events,
+        'battery_end': round(battery, 1) if battery is not None else None,
     }
 
 
-def _seq_2opt(route, start_node, dist, speed, handling_seconds):
+def _seq_2opt(route, start_node, dist, speed, handling_seconds,
+              windows=None, charge=None):
     """在**任务序列**上做 2-opt：反转一段，总时间变短就接受。
 
     注意不是几何 2-opt（那是 A 的活）：这里反转的是「先干哪几条任务」，
@@ -91,7 +156,8 @@ def _seq_2opt(route, start_node, dist, speed, handling_seconds):
         return route, False
 
     def cost(seq):
-        metrics = _route_metrics(seq, start_node, dist, speed, handling_seconds)
+        metrics = _route_metrics(seq, start_node, dist, speed, handling_seconds,
+                                 windows=windows, charge=charge)
         return inf if metrics is None else metrics['elapsed_s']
 
     best = cost(route)
@@ -222,21 +288,24 @@ def plan_single_agv(*, start_node, tasks, dist, speed, capacity_kg=500,
     }
 
 
-def _best_insertion(route, task, start_node, dist, speed, handling_seconds):
+def _best_insertion(route, task, start_node, dist, speed, handling_seconds,
+                    windows=None, charge=None):
     """把一条任务插到现有序列的哪个位置最省时间。返回 (index, cost)。
 
     为什么不只往队尾追加：空驶里程取决于「上一条卸在哪」，
     插在中间经常能把空驶吃掉一大截（顺路捎一单）。
     """
-    best_index, best_cost = len(route), inf
+    best_index, best_key = len(route), (inf, inf)
     for index in range(len(route) + 1):
         cand = route[:index] + [task] + route[index:]
-        metrics = _route_metrics(cand, start_node, dist, speed, handling_seconds)
+        metrics = _route_metrics(cand, start_node, dist, speed, handling_seconds,
+                                 windows=windows, charge=charge)
         if metrics is None:
             continue
-        if metrics['elapsed_s'] < best_cost:
-            best_index, best_cost = index, metrics['elapsed_s']
-    return best_index, best_cost
+        key = (metrics.get('late_s', 0.0), metrics['elapsed_s'])
+        if key < best_key:
+            best_index, best_key = index, key
+    return best_index, best_key[1]
 
 
 def plan_multi_agv(*, agvs, tasks, dist,
@@ -244,7 +313,8 @@ def plan_multi_agv(*, agvs, tasks, dist,
                    max_iterations=100,
                    battery_reserve=DEFAULT_BATTERY_RESERVE,
                    full_range_mm=DEFAULT_FULL_RANGE_MM,
-                   solver='greedy', time_limit=5):
+                   solver='greedy', time_limit=5,
+                   windows=None, charge=None):
     """**任务 2：多机调度。** 多台车、多条任务 -> 谁干哪些、按什么顺序。
 
     两段式（这是本项目的算法骨架，答辩就讲这个）：
@@ -278,10 +348,16 @@ def plan_multi_agv(*, agvs, tasks, dist,
     routes = {agv['code']: [] for agv in agvs}
     by_code = {agv['code']: agv for agv in agvs}
 
+    def charge_of(agv):
+        if not charge:
+            return None
+        return dict(charge, start_battery=float(agv.get('battery') or 100.0))
+
     def metrics_of(agv_code):
         agv = by_code[agv_code]
         return _route_metrics(routes[agv_code], agv['node'], dist,
-                              agv['speed'], handling_seconds)
+                              agv['speed'], handling_seconds,
+                              windows=windows, charge=charge_of(agv))
 
     # ---------- 1. 贪心插入 ----------
     unassigned = []
@@ -290,10 +366,12 @@ def plan_multi_agv(*, agvs, tasks, dist,
         for agv in agvs:
             code = agv['code']
             index, _ = _best_insertion(routes[code], task, agv['node'], dist,
-                                       agv['speed'], handling_seconds)
+                                       agv['speed'], handling_seconds,
+                                       windows=windows, charge=charge_of(agv))
             cand = routes[code][:index] + [task] + routes[code][index:]
             metrics = _route_metrics(cand, agv['node'], dist, agv['speed'],
-                                     handling_seconds)
+                                     handling_seconds,
+                                     windows=windows, charge=charge_of(agv))
             if metrics is None:
                 continue
             # 载重与电量约束：违反就不许放（宁可放不下，也不给一个现场干不了的方案）
@@ -309,7 +387,7 @@ def plan_multi_agv(*, agvs, tasks, dist,
             cost_pct = (metrics['empty_mm'] + metrics['loaded_mm']) / full_range_mm * 100
             if float(agv.get('battery') or 100) - cost_pct < battery_reserve:
                 continue
-            key = (metrics['elapsed_s'], code)
+            key = (metrics.get('late_s', 0.0), metrics['elapsed_s'], code)
             if best is None or key < best[0]:
                 best = (key, code, index)
         if best is None:
@@ -328,7 +406,8 @@ def plan_multi_agv(*, agvs, tasks, dist,
             rows.append(m)
         makespan = max((m['elapsed_s'] for m in rows), default=0)
         empty = sum(m['empty_mm'] for m in rows)
-        return (round(makespan, 3), empty)
+        late = sum(m.get('late_s', 0.0) for m in rows)
+        return (round(late, 1), round(makespan, 3), empty)
 
     best_obj = objective()
     improved = False
@@ -342,7 +421,9 @@ def plan_multi_agv(*, agvs, tasks, dist,
                     trial_src = [t for t in routes[src['code']] if t['code'] != task['code']]
                     index, _ = _best_insertion(routes[dst['code']], task,
                                                dst['node'], dist, dst['speed'],
-                                               handling_seconds)
+                                               handling_seconds,
+                                               windows=windows,
+                                               charge=charge_of(dst))
                     trial_dst = (routes[dst['code']][:index] + [task]
                                  + routes[dst['code']][index:])
                     # 约束复核（搬过去可能超载/超电量）；载重口径同上：单趟判定
@@ -350,7 +431,9 @@ def plan_multi_agv(*, agvs, tasks, dist,
                     if any(float(t.get('weight') or 0) > capacity for t in trial_dst):
                         continue
                     m_dst = _route_metrics(trial_dst, dst['node'], dist,
-                                           dst['speed'], handling_seconds)
+                                           dst['speed'], handling_seconds,
+                                           windows=windows,
+                                           charge=charge_of(dst))
                     if m_dst is None:
                         continue
                     cost_pct = ((m_dst['empty_mm'] + m_dst['loaded_mm'])
@@ -383,9 +466,12 @@ def plan_multi_agv(*, agvs, tasks, dist,
     for agv in agvs:
         code = agv['code']
         metrics = _route_metrics(routes[code], agv['node'], dist, agv['speed'],
-                                 handling_seconds)
+                                 handling_seconds,
+                                 windows=windows, charge=charge_of(agv))
         if metrics is None:
-            metrics = {'empty_mm': 0, 'loaded_mm': 0, 'elapsed_s': 0.0, 'legs': []}
+            metrics = {'empty_mm': 0, 'loaded_mm': 0, 'elapsed_s': 0.0, 'legs': [],
+                       'wait_s': 0.0, 'late_s': 0.0, 'charge_events': [],
+                       'battery_end': None}
         total_empty += metrics['empty_mm']
         total_loaded += metrics['loaded_mm']
         makespan = max(makespan, metrics['elapsed_s'])
@@ -398,8 +484,17 @@ def plan_multi_agv(*, agvs, tasks, dist,
             'empty_mm': metrics['empty_mm'],
             'loaded_mm': metrics['loaded_mm'],
             'elapsed_s': metrics['elapsed_s'],
+            'wait_s': metrics.get('wait_s', 0.0),
+            'late_s': metrics.get('late_s', 0.0),
+            'charge_events': metrics.get('charge_events', []),
+            'battery_end': metrics.get('battery_end'),
             'task_count': len(routes[code]),
         })
+
+    # 充电桩排队：多台车按到达先后占用同一个桩，后到的等待时间计入该车工期
+    queue_wait = _resolve_charge_queue(plans) if charge else 0.0
+    if queue_wait:
+        makespan = max((p['elapsed_s'] for p in plans), default=0.0)
 
     baseline = _baseline_nearest(agvs=agvs, tasks=ordered, dist=dist,
                                  handling_seconds=handling_seconds)
@@ -419,10 +514,19 @@ def plan_multi_agv(*, agvs, tasks, dist,
                                        - (total_empty / total if total else 0), 3),
         } if baseline else None,
         'unassigned': unassigned,
+        'time_windows': bool(windows),
+        'charging': None if not charge else {
+            'threshold': float(charge.get('threshold', DEFAULT_CHARGE_THRESHOLD)),
+            'seconds': float(charge.get('seconds', DEFAULT_CHARGE_SECONDS)),
+            'node': charge.get('node'),
+            'charger_queue_wait_s': queue_wait,
+        },
     }
 
     # 上位替代：CP-SAT 分配 + 2-opt；只在比贪心更好时采用，避免退化
-    if solver == 'cpsat':
+    # 带了时间窗或充电排队时不走 CP-SAT（它的模型还没建这两项约束，
+    # 硬用会给出违反时间窗的方案 —— 宁可只用支持它们的贪心+局部搜索）
+    if solver == 'cpsat' and not windows and not charge:
         from .agv_optimization import optimize_assignment
         alt = optimize_assignment(
             agvs=agvs, tasks=ordered, dist=dist,
@@ -441,6 +545,33 @@ def plan_multi_agv(*, agvs, tasks, dist,
                 }
                 return alt
     return result
+
+
+def _resolve_charge_queue(plans):
+    """单个充电桩排队：按到达时间先后占用；后到者等待，等待计入该车工期。
+
+    为什么单独处理：充电桩是**共享资源**，一条路线的代价没法知道自己会不会被堵。
+    先各自按「桩空着」算好到达时刻，再统一排一遍队 —— 顺序确定、结果可复现。
+    """
+    events = []
+    for plan in plans:
+        for ev in plan.get('charge_events', []):
+            events.append((ev['arrive_s'], plan, ev))
+    events.sort(key=lambda x: (x[0], x[1]['agv_code']))
+    free_at = 0.0
+    total_wait = 0.0
+    for arrive, plan, ev in events:
+        start = max(arrive, free_at)
+        wait = start - arrive
+        ev['queue_wait_s'] = round(wait, 1)
+        ev['start_s'] = round(start, 1)
+        ev['end_s'] = round(start + ev['seconds'], 1)
+        free_at = start + ev['seconds']
+        if wait > 0:
+            plan['elapsed_s'] = round(plan['elapsed_s'] + wait, 1)
+            plan['queue_wait_s'] = round(plan.get('queue_wait_s', 0.0) + wait, 1)
+            total_wait += wait
+    return round(total_wait, 1)
 
 
 def _ratio(before, after):

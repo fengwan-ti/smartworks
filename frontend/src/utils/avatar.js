@@ -22,6 +22,24 @@ export const STYLES = {
 
 export const DEFAULT_STYLE = 'avataaars'
 
+/**
+ * 头像背景色随主题联动：每套主题一个底色（DiceBear 的 hex 颜色）。
+ * 为什么用映射表而不是读 CSS 变量：SVG 是内联字符串，读 CSS 变量还要等样式计算，
+ * 映射表最直接、也能在 Node 里单测。
+ */
+export const THEME_AVATAR_BG = {
+  forge: '2c3a3d',
+  tech: '0d2036',
+  classic: 'dbe7f3',
+  platinum: 'f0e2bd',
+  cute: 'ffd9e8',
+}
+
+/** 取某主题下头像的背景色（未知主题回落经典浅色） */
+export function avatarBgFor(themeKey) {
+  return THEME_AVATAR_BG[themeKey] || THEME_AVATAR_BG.classic
+}
+
 /** 维度中文名。没有的键会把英文键名显示出来，方便发现新维度 */
 const LABEL = {
   top: '发型',

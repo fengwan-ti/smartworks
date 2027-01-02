@@ -13,7 +13,8 @@
  *   <AvatarView :style-key="user.avatar_style" :config="user.avatar_config" :size="32" />
  */
 import { computed } from 'vue'
-import { renderSvg } from '@/utils/avatar'
+import { theme } from '@/composables/useMotion'
+import { avatarBgFor, renderSvg } from '@/utils/avatar'
 
 const props = defineProps({
   styleKey: { type: String, default: 'avataaars' },
@@ -21,7 +22,15 @@ const props = defineProps({
   size: { type: Number, default: 32 }
 })
 
-const svg = computed(() => renderSvg(props.styleKey, props.config, props.size))
+// 背景联动：config.followTheme !== false 时（默认联动）用当前主题的底色；
+// 用户关掉「背景随主题」后，才用自己挑的背景色。
+const effectiveConfig = computed(() => {
+  const cfg = props.config || {}
+  if (cfg.followTheme === false) return cfg
+  return { ...cfg, backgroundColor: [avatarBgFor(theme.value)] }
+})
+
+const svg = computed(() => renderSvg(props.styleKey, effectiveConfig.value, props.size))
 </script>
 
 <style scoped>
